@@ -1,11 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { Pin } from 'lucide-react'
+import { Pin, Sparkles } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { SummaryProgressBar } from '@/components/Progress'
 import { Button } from '@/components/ui/button'
 import type { CardRow, MeetingInfo } from '@/ipc'
 import { useApp } from '@/lib/app-state'
 import { useBackend } from '@/lib/backend'
 import { dueNote, lateText } from '@/lib/due'
+import { useSummaryProgress, WRITTEN } from '@/lib/jobs'
+import {
+  fileNameOf,
+  metaOf,
+  transcriptText,
+  writeSummaryOf,
+} from '@/lib/meeting-files'
+import { SaveButton } from '../end/SaveButton'
 import { OwnerChip } from '../live/CardRow'
 import { clock } from '../live/format'
 import { KindIcon } from '../live/KindIcon'
@@ -98,6 +107,107 @@ function Row({
   )
 }
 
+type Saved = { path: string } | { failed: true } | null
+
+/**
+ * The meeting's written summary, or how far the model is with it, and the
+ * files to take away: the summary and the whole transcript.
+ */
+function WrittenSummary({ meeting }: { meeting: MeetingInfo }) {
+  const backend = useBackend()
+  const progress = useSummaryProgress(meeting.id)
+  const [failed, setFailed] = useState(false)
+  const [file, setFile] = useState<Saved>(null)
+  const saved = useQuery({
+    queryKey: ['summary', meeting.id],
+    queryFn: () => backend.getSummary(meeting.id),
+    staleTime: 0,
+  })
+  const meta = metaOf(meeting)
+  const markdown = saved.data?.markdown ?? null
+  const written = saved.data?.layout === WRITTEN && markdown !== null
+
+  const write = () => {
+    setFailed(false)
+    writeSummaryOf(backend, meeting).catch(() => setFailed(true))
+  }
+
+  return (
+    <section aria-label="Written summary" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="flex-1 text-meta font-semibold text-text-muted">
+          SUMMARY
+        </h3>
+        {!progress && (
+          <Button
+            variant="outline"
+            size="sm"
+            title="The model on this PC reads the whole transcript and writes the summary"
+            onClick={write}
+          >
+            <Sparkles size={12} aria-hidden />
+            {written ? 'Write it again' : 'Write summary'}
+          </Button>
+        )}
+        {markdown !== null && (
+          <SaveButton
+            label="Summary"
+            title="Save the summary as a Markdown file"
+            save={() =>
+              backend.saveTextAs(fileNameOf(meta, 'summary', 'md'), markdown)
+            }
+            onSaved={setFile}
+          />
+        )}
+        <SaveButton
+          label="Transcript"
+          title="Save every line of the transcript as a text file"
+          save={async () =>
+            backend.saveTextAs(
+              fileNameOf(meta, 'transcript', 'txt'),
+              transcriptText(
+                meta,
+                await backend.getSegments(meeting.id),
+                meeting.loopback
+              )
+            )
+          }
+          onSaved={setFile}
+        />
+      </div>
+      {progress && <SummaryProgressBar progress={progress} />}
+      {failed && !progress && (
+        <p role="alert" className="text-secondary">
+          The model on this PC did not answer, or this meeting has no
+          transcript. Is Ollama running?
+        </p>
+      )}
+      {file && 'path' in file && (
+        <p role="status" className="text-secondary break-words">
+          Saved to {file.path}
+        </p>
+      )}
+      {file && 'failed' in file && (
+        <p role="alert" className="text-secondary">
+          The file could not be written there. Try another folder.
+        </p>
+      )}
+      {written ? (
+        <div className="max-h-[480px] overflow-y-auto rounded-md border bg-surface p-3 text-secondary whitespace-pre-wrap">
+          {markdown}
+        </div>
+      ) : (
+        !progress && (
+          <p className="text-body text-text-muted">
+            No written summary yet. Write summary has the model on this PC read
+            the whole meeting: about a minute for a twenty-minute call.
+          </p>
+        )
+      )}
+    </section>
+  )
+}
+
 export function MeetingPreview({
   meeting,
   nowMs,
@@ -166,6 +276,8 @@ export function MeetingPreview({
         <Button onClick={() => open()}>Open</Button>
         <MeetingMenu meeting={meeting} onRename={() => setRenaming(true)} />
       </header>
+
+      {recorded && !unfinished && <WrittenSummary meeting={meeting} />}
 
       {meeting.agenda.length > 0 && (
         <ul aria-label="Agenda" className="flex flex-wrap gap-1">

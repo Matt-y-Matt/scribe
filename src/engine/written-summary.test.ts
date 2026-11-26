@@ -72,6 +72,7 @@ const written = {
     { title: 'Banner', points: ['The Marsh Road shop prints it for 60.'] },
   ],
   open: ['Whether to keep the second colour.'],
+  key_points: ['The banner is printed at Marsh Road for 60.'],
   gist: 'They settled where to print the banner.',
 }
 const OPTIONS = { title: 'Launch prep', participants: ['Dana', 'Lee'] }
@@ -153,14 +154,21 @@ describe('writeMeetingSummary', () => {
       '- Dana: Send Lee the banner file (due tonight)'
     )
     expect(requests[2]?.user).not.toContain('[00:00]')
-    expect(requests[2]?.format.required).toEqual(['topics', 'open', 'gist'])
+    expect(requests[2]?.format.required).toEqual([
+      'topics',
+      'open',
+      'key_points',
+      'gist',
+    ])
     for (const request of requests) {
       expect(request.think).toBe(false)
-      expect(request.options).toMatchObject({ num_ctx: 16_384, temperature: 0 })
+      // A short meeting is read with the small context.
+      expect(request.options).toMatchObject({ num_ctx: 8_192, temperature: 0 })
     }
 
     expect(summary).toEqual({
       gist: 'They settled where to print the banner.',
+      keyPoints: ['The banner is printed at Marsh Road for 60.'],
       topics: written.topics,
       decisions: ['Print the banner at the Marsh Road shop.'],
       actions: [
@@ -250,6 +258,49 @@ describe('writeMeetingSummary', () => {
     expect(summary.topics).toEqual(written.topics)
   })
 
+  it('takes an owner from the transcript when nobody is listed', async () => {
+    const { requests, transport } = model([
+      notes({
+        actions: [
+          { owner: 'lee', text: 'Send the file', due: null },
+          // Not said in the meeting, and not a person.
+          { owner: 'Ross', text: 'Call the shop', due: null },
+          { owner: 'the team', text: 'Pick a colour', due: null },
+        ],
+      }),
+      written,
+    ])
+    const summary = await writeMeetingSummary(transport, TURNS, {
+      ...OPTIONS,
+      participants: [],
+      // "Lee" is said in the transcript only as a speaker here: add it.
+    })
+    expect(requests[0]?.format).toMatchObject({
+      properties: {
+        actions: {
+          items: { properties: { owner: { type: ['string', 'null'] } } },
+        },
+      },
+    })
+    expect(summary.actions.map(action => action.owner)).toEqual([
+      null,
+      null,
+      null,
+    ])
+    const said = [...TURNS, turn(4, 'Dana', 'Lee will send the file.')]
+    const again = await writeMeetingSummary(
+      model([
+        notes({
+          actions: [{ owner: 'lee', text: 'Send the file', due: null }],
+        }),
+        written,
+      ]).transport,
+      said,
+      { ...OPTIONS, participants: [] }
+    )
+    expect(again.actions[0]?.owner).toBe('Lee')
+  })
+
   it('fails when there is nothing to read or the model writes something else', async () => {
     await expect(
       writeMeetingSummary(model([]).transport, [], OPTIONS)
@@ -266,6 +317,7 @@ describe('writeMeetingSummary', () => {
 describe('renderWritten', () => {
   const summary: WrittenSummary = {
     gist: 'They settled where to print the banner.',
+    keyPoints: ['The banner is printed at Marsh Road for 60.'],
     topics: written.topics,
     decisions: ['Print the banner at the Marsh Road shop.'],
     actions: [
@@ -287,19 +339,23 @@ describe('renderWritten', () => {
         '# Launch prep',
         'Nov 19, 2026 · Dana, Lee',
         '',
+        '## Summary',
         'They settled where to print the banner.',
+        '',
+        '## Key points',
+        '- The banner is printed at Marsh Road for 60.',
         '',
         '## Decisions',
         '- Print the banner at the Marsh Road shop.',
         '',
-        '## Actions',
-        '- **Dana**: Send Lee the banner file, due tonight',
-        '- **No owner**: Book the van',
+        '## Action items',
+        '- [ ] **Dana**: Send Lee the banner file (due tonight)',
+        '- [ ] **No owner**: Book the van',
         '',
         '## Open questions',
         '- Whether to keep the second colour.',
         '',
-        '## Discussed',
+        '## Discussion',
         '',
         '### Banner',
         '- The Marsh Road shop prints it for 60.',
@@ -310,11 +366,18 @@ describe('renderWritten', () => {
 
   it('leaves out a section that has nothing in it', () => {
     const text = renderWritten(
-      { ...summary, decisions: [], actions: [], open: [], topics: [] },
+      {
+        ...summary,
+        keyPoints: [],
+        decisions: [],
+        actions: [],
+        open: [],
+        topics: [],
+      },
       { title: 'Launch prep', participants: [] }
     )
     expect(text).toBe(
-      '# Launch prep\n\nThey settled where to print the banner.\n'
+      '# Launch prep\n\n## Summary\nThey settled where to print the banner.\n'
     )
   })
 })

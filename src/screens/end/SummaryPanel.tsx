@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
+import { CleanupProgressBar, SummaryProgressBar } from '@/components/Progress'
 import { Button } from '@/components/ui/button'
-import { headersOf, type MapState } from '@/engine/model'
+import type { MapState } from '@/engine/model'
 import {
   PRESET_LABEL,
   renderSummary,
   SUMMARY_PRESETS,
-  wrapUpOf,
   writeSummary,
   type SummaryMeta,
   type SummaryPreset,
 } from '@/engine/summary'
-import { OLLAMA_MODEL } from '@/engine/providers/ollama'
 import type { Turn } from '@/engine/turns'
-import {
-  renderWritten,
-  SUMMARY_MODEL,
-  writeMeetingSummary,
-} from '@/engine/written-summary'
 import type { Summary } from '@/ipc'
+import type { Backend } from '@/lib/backend'
+import {
+  cancelSummary,
+  summaryUnderWay,
+  useSummaryProgress,
+  WRITTEN,
+  writeSummaryInBackground,
+} from '@/lib/jobs'
+import { agendaOf, fileNameOf, notedOfState } from '@/lib/meeting-files'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './CopyButton'
 import { SaveButton } from './SaveButton'
@@ -32,18 +35,15 @@ import { SaveButton } from './SaveButton'
 // hand; what is on screen is what is saved.
 
 const SAVE_AFTER_MS = 500
-/** The saved layout of a summary the model wrote from the transcript. */
-export const WRITTEN = 'written'
+export { WRITTEN }
 type Mode = 'preset' | 'written' | 'custom'
-
-/** "Custore weekly, 19 Nov 2026.md": what the Save dialog offers. */
-const fileNameOf = (meta: SummaryMeta) =>
-  `${[meta.title, meta.date].filter(Boolean).join(', ')}.md`
 
 const isPreset = (value: string | null): value is SummaryPreset =>
   SUMMARY_PRESETS.includes(value as SummaryPreset)
 
 export function SummaryPanel({
+  meetingId,
+  backend,
   state,
   meta,
   initial,
@@ -53,6 +53,9 @@ export function SummaryPanel({
   transcript = [],
   cleaning = null,
 }: {
+  meetingId: string
+  /** The core: the written summary runs on it, past this screen. */
+  backend: Backend
   state: MapState
   meta: SummaryMeta
   /** What was saved for this meeting; both null the first time. */
@@ -68,8 +71,9 @@ export function SummaryPanel({
    * The transcript is being cleaned up: lines heard again so far. The
    * written summary waits for the cleaner text.
    */
-  cleaning?: { done: number; of: number } | null
+  cleaning?: { done: number; of: number; startedAtMs?: number } | null
 }) {
+  const progress = useSummaryProgress(meetingId)
   const [preset, setPreset] = useState<SummaryPreset>(
     isPreset(initial.layout) ? initial.layout : 'decisions-actions'
   )
@@ -96,12 +100,10 @@ export function SummaryPanel({
   )
   // A small local model can get a detail wrong; say so while its text stands.
   const [byModel, setByModel] = useState(false)
-  const [writing, setWriting] = useState(false)
-  const [failed, setFailed] = useState(false)
-  /** Reading the transcript: which request, out of how many. */
-  const [reading, setReading] = useState<{ step: number; of: number } | null>(
-    null
+  const [writing, setWriting] = useState(
+    () => summaryUnderWay(meetingId) !== null
   )
+  const [failed, setFailed] = useState(false)
   /** The first wrap-up's own attempt got no answer: the preset stands. */
   const [unread, setUnread] = useState(false)
   /** Where the file went, or that it could not be written. */
@@ -160,63 +162,84 @@ export function SummaryPanel({
     }
   }
 
-  // What the host typed while the model was reading is theirs to keep.
+  // What the host typed while the model was reading is theirs to keep: the
+  // reading is called off.
   const typed = useRef(false)
-  /** Has the model read the transcript and write the summary from it. */
-  const readMeeting = async (unasked: boolean) => {
+  const takeOver = () => {
+    typed.current = true
+    cancelSummary(meetingId)
+  }
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  /** Waits for the summary being written and shows it when it is done. */
+  const follow = async (written: Promise<string>, unasked: boolean) => {
     setWriting(true)
     setFailed(false)
     setUnread(false)
     typed.current = false
-    // The larger model first; if it is not there, the one the notes use.
-    const read = (model: string) =>
-      writeMeetingSummary(ask, transcript, {
-        model,
-        title: meta.title,
-        participants: meta.participants,
-        agenda: headersOf(state)
-          .filter(header => !header.off_agenda)
-          .map(header => header.title),
-        // What the host has left ticked by the time the reading is done
-        // leads the lists, worded as it stands.
-        noted: () => {
-          const wrap = wrapUpOf(latest.current.state)
-          return {
-            decisions: wrap.decisions
-              .filter(card => card.confirmed)
-              .map(card => card.text),
-            actions: wrap.actions
-              .filter(card => card.confirmed)
-              .map(card => ({
-                owner: card.owner,
-                text: card.text,
-                due: card.due_text,
-              })),
-          }
-        },
-        onProgress: (step, of) => setReading({ step, of }),
-      })
     try {
-      const summary = await read(SUMMARY_MODEL).catch(() => {
-        if (typed.current) throw new Error('the host is writing it')
-        return read(OLLAMA_MODEL)
-      })
-      if (typed.current) return
-      setOwn({
-        text: renderWritten(summary, meta),
-        from: latest.current.preview,
-      })
+      const text = await written
+      if (typed.current || !mounted.current) return
+      setOwn({ text, from: latest.current.preview })
       setByModel(true)
       setMode('written')
     } catch {
+      if (typed.current || !mounted.current) return
       // Unasked, a model that is not there is no error: the preset stands.
       if (unasked) setUnread(true)
       else setFailed(true)
     } finally {
-      setWriting(false)
-      setReading(null)
+      if (mounted.current) setWriting(false)
     }
   }
+
+  /**
+   * Has the model read the transcript and write the summary from it. It
+   * goes on if the host leaves this screen, and is saved when it is done.
+   */
+  const readMeeting = (unasked: boolean) =>
+    follow(
+      writeSummaryInBackground(backend, {
+        meetingId,
+        turns: transcript,
+        meta,
+        agenda: agendaOf(state),
+        // What the host has left ticked by the time the reading is done
+        // leads the lists, worded as it stands.
+        noted: () => notedOfState(latest.current.state),
+      }),
+      unasked
+    )
+
+  // Back on this screen while its summary is still being written: wait for
+  // it. (`writing` starts true then.)
+  useEffect(() => {
+    const under = summaryUnderWay(meetingId)
+    if (!under) return
+    let gone = false
+    under
+      .then(
+        text => {
+          if (gone || typed.current) return
+          setOwn({ text, from: latest.current.preview })
+          setByModel(true)
+          setMode('written')
+        },
+        () => undefined
+      )
+      .finally(() => {
+        if (!gone) setWriting(false)
+      })
+    return () => {
+      gone = true
+    }
+  }, [meetingId])
 
   // The first time a meeting is wrapped up, read it without being asked.
   const began = useRef(false)
@@ -230,13 +253,14 @@ export function SummaryPanel({
       began.current ||
       initial.markdown !== null ||
       transcript.length === 0 ||
-      waiting
+      waiting ||
+      summaryUnderWay(meetingId)
     ) {
       return
     }
     began.current = true
     void readFirst.current(true)
-  }, [initial.markdown, transcript.length, waiting])
+  }, [initial.markdown, transcript.length, waiting, meetingId])
 
   return (
     <section
@@ -249,7 +273,9 @@ export function SummaryPanel({
         </h2>
         <CopyButton text={shown} />
         <SaveButton
-          save={() => saveAs(fileNameOf(meta), shown)}
+          label="Download"
+          title="Save the summary as a Markdown file"
+          save={() => saveAs(fileNameOf(meta, 'summary', 'md'), shown)}
           onSaved={setFile}
         />
       </div>
@@ -299,7 +325,7 @@ export function SummaryPanel({
               setUnread(false)
               setMode('preset')
               // A reading still under way must not write over this choice.
-              typed.current = true
+              takeOver()
             }}
           >
             {PRESET_LABEL[option]}
@@ -330,25 +356,28 @@ export function SummaryPanel({
         </Button>
       </form>
 
-      {writing && reading === null && (
+      {writing && progress === null && (
         <p role="status" className="text-secondary text-text-muted">
           The model on this PC is writing. This can take a minute; the text
           below stays until it is done.
         </p>
       )}
-      {reading !== null && (
-        <p role="status" className="text-secondary text-text-muted">
-          The model on this PC is reading the meeting, part {reading.step} of{' '}
-          {reading.of}. A half-hour meeting takes several minutes; the text
-          below stays until it is done, and you can keep working.
-        </p>
+      {progress !== null && (
+        <div className="flex flex-col gap-1">
+          <SummaryProgressBar progress={progress} />
+          <p className="text-meta text-text-muted">
+            The text below stays until it is done. You can leave this screen:
+            the summary is saved when it is ready, and Home shows how far it is.
+          </p>
+        </div>
       )}
       {cleaning && (
-        <p role="status" className="text-secondary text-text-muted">
-          Cleaning the transcript with the second speech model: line{' '}
-          {cleaning.done} of {cleaning.of}. The written summary starts once it
-          is done.
-        </p>
+        <div className="flex flex-col gap-1">
+          <CleanupProgressBar progress={cleaning} />
+          <p className="text-meta text-text-muted">
+            The written summary starts once it is done.
+          </p>
+        </div>
       )}
       {unread && !writing && (
         <p role="status" className="text-secondary text-text-muted">
@@ -401,7 +430,7 @@ export function SummaryPanel({
         spellCheck={false}
         value={shown}
         onChange={event => {
-          typed.current = true
+          takeOver()
           setOwn({ text: event.target.value, from: own?.from ?? preview })
         }}
         className="min-h-40 flex-1 resize-none rounded-md border bg-surface p-3 font-mono text-secondary outline-none focus:border-accent"

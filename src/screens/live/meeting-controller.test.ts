@@ -548,7 +548,71 @@ describe('openMeeting', () => {
 
     running.actions.playSpan(1_000, 3_000)
     running.actions.seekPlay(9_000)
-    expect(playSpan).toHaveBeenCalledWith('m_1', 1_000, 3_000)
-    expect(seekPlay).toHaveBeenCalledWith('m_1', 9_000)
+    await vi.waitFor(() => {
+      expect(playSpan).toHaveBeenCalledWith('m_1', 1_000, 3_000)
+      expect(seekPlay).toHaveBeenCalledWith('m_1', 9_000)
+    })
+  })
+
+  /** What the core says about the recording of m_1. */
+  const rec = (state: RecordingState['state']): RecordingState => ({
+    meeting_id: 'm_1',
+    state,
+    elapsed_ms: 0,
+    transcribing: true,
+  })
+
+  it('pauses a live recording to play part of it back, and goes on after', async () => {
+    const pause = vi.fn<Backend['pause']>(async () => rec('paused'))
+    const resume = vi.fn<Backend['resume']>(async () => rec('recording'))
+    const seekPlay = vi.fn<Backend['seekPlay']>(async () => undefined)
+    const { backend, say } = core(meeting(), {
+      start: async () => rec('recording'),
+      pause,
+      resume,
+      seekPlay,
+    })
+    const running = await open(backend)
+    expect(running.session.getState().rec).toBe('recording')
+
+    running.actions.seekPlay(4_000)
+    await vi.waitFor(() => expect(seekPlay).toHaveBeenCalledWith('m_1', 4_000))
+    // The recording pauses before the playback starts.
+    expect(pause).toHaveBeenCalledTimes(1)
+    expect(pause.mock.invocationCallOrder[0]).toBeLessThan(
+      seekPlay.mock.invocationCallOrder[0] ?? 0
+    )
+    expect(running.session.getState().pausedForPlayback).toBe(true)
+    say.state(rec('paused'))
+
+    // A seek stops one playback and starts the next: no resume in between.
+    say.playback({ meeting_id: 'm_1', playing: true, t_ms: 4_000 })
+    say.playback({ meeting_id: 'm_1', playing: false, t_ms: 5_000 })
+    say.playback({ meeting_id: 'm_1', playing: true, t_ms: 8_000 })
+    await new Promise(done => setTimeout(done, 600))
+    expect(resume).not.toHaveBeenCalled()
+
+    say.playback({ meeting_id: 'm_1', playing: false, t_ms: 9_000 })
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(1))
+    expect(running.session.getState().pausedForPlayback).toBe(false)
+  })
+
+  it('leaves a recording the host paused paused after a playback', async () => {
+    const pause = vi.fn<Backend['pause']>(async () => rec('paused'))
+    const resume = vi.fn<Backend['resume']>(async () => rec('recording'))
+    const { backend, say } = core(meeting(), {
+      start: async () => rec('recording'),
+      pause,
+      resume,
+    })
+    const running = await open(backend)
+    running.actions.pause()
+    say.state(rec('paused'))
+    running.actions.seekPlay(4_000)
+    say.playback({ meeting_id: 'm_1', playing: true, t_ms: 4_000 })
+    say.playback({ meeting_id: 'm_1', playing: false, t_ms: 9_000 })
+    await new Promise(done => setTimeout(done, 600))
+    expect(pause).toHaveBeenCalledTimes(1)
+    expect(resume).not.toHaveBeenCalled()
   })
 })

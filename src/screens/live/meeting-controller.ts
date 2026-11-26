@@ -8,6 +8,7 @@ import { MapStore } from '@/engine/store'
 import { Structurer } from '@/engine/structurer'
 import type { SegmentFinal } from '@/ipc'
 import { reasonOf, type Backend } from '@/lib/backend'
+import { cleanupEnded } from '@/lib/jobs'
 import { logger } from '@/lib/logger'
 import { currentPrefs } from '@/lib/prefs'
 import {
@@ -22,6 +23,9 @@ import {
 // A meeting, live or in review, on the real core: loads what is saved, starts
 // recording when the host pressed Start, and from then on keeps the screen's
 // session and the map engine fed from the core's events.
+
+/** How long a stopped playback waits to be sure no seek follows it. */
+const RESUME_AFTER_MS = 400
 
 /** "Custore weekly" this week is "custore weekly " last week. */
 const sameTitle = (a: string, b: string) =>
@@ -187,6 +191,7 @@ export async function openMeeting(
       })
     } finally {
       unlisten()
+      cleanupEnded(meetingId)
       session.setState({ cleaning: null })
     }
   }
@@ -243,8 +248,33 @@ export async function openMeeting(
       session.setState({
         playback: { playing: playback.playing, tMs: playback.t_ms },
       })
+      if (!playback.playing) resumeAfterPlayback()
     }),
   ]
+
+  // Playing part of a live meeting back: the recording pauses first, so the
+  // room hears it without it being recorded and transcribed a second time,
+  // and goes on once the playback stops. A seek stops one playback and
+  // starts the next at once, so the recording waits a moment to be sure.
+  let resumeTimer: ReturnType<typeof setTimeout> | undefined
+  const pauseForPlayback = async () => {
+    clearTimeout(resumeTimer)
+    if (session.getState().rec !== 'recording') return
+    await backend.pause()
+    session.setState({ pausedForPlayback: true })
+  }
+  const resumeAfterPlayback = () => {
+    if (!session.getState().pausedForPlayback) return
+    clearTimeout(resumeTimer)
+    resumeTimer = setTimeout(() => {
+      const now = session.getState()
+      if (now.playback.playing || !now.pausedForPlayback) return
+      session.setState({ pausedForPlayback: false })
+      if (now.rec === 'paused') quietly(backend.resume(), 'resume failed')
+    }, RESUME_AFTER_MS)
+  }
+  const play = (call: () => Promise<void>, what: string) =>
+    quietly(pauseForPlayback().then(call), what)
 
   const start = async () => {
     const now = currentPrefs()
@@ -282,14 +312,25 @@ export async function openMeeting(
   }
 
   const actions: SessionActions = {
-    pause: () => quietly(backend.pause(), 'pause failed'),
-    resume: () => quietly(backend.resume(), 'resume failed'),
-    stop: () => quietly(backend.stop(), 'stop failed'),
+    pause: () => {
+      // Paused by the host: it stays paused when the playback stops.
+      session.setState({ pausedForPlayback: false })
+      quietly(backend.pause(), 'pause failed')
+    },
+    resume: () => {
+      session.setState({ pausedForPlayback: false })
+      quietly(backend.resume(), 'resume failed')
+    },
+    stop: () => {
+      session.setState({ pausedForPlayback: false })
+      quietly(backend.stop(), 'stop failed')
+    },
     retry: () => void start(),
     search: query => backend.searchSegments(meetingId, query),
-    seekPlay: tMs => quietly(backend.seekPlay(meetingId, tMs), 'seek failed'),
+    seekPlay: tMs =>
+      play(() => backend.seekPlay(meetingId, tMs), 'seek failed'),
     playSpan: (t0Ms, t1Ms) =>
-      quietly(backend.playSpan(meetingId, t0Ms, t1Ms), 'play failed'),
+      play(() => backend.playSpan(meetingId, t0Ms, t1Ms), 'play failed'),
     stopPlayback: () => quietly(backend.stopPlayback(), 'stop failed'),
     addHighlight: (t0Ms, t1Ms, label) => {
       const highlight = {
@@ -346,6 +387,7 @@ export async function openMeeting(
     session,
     actions,
     dispose: () => {
+      clearTimeout(resumeTimer)
       for (const stop of stops) stop()
     },
   }

@@ -1,3 +1,4 @@
+import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
@@ -8,16 +9,21 @@ import { Button } from '@/components/ui/button'
 export function SaveButton({
   save,
   onSaved,
+  label = 'Save as…',
+  title,
 }: {
   /** Resolves with the path written, or null when the dialog was closed. */
   save: () => Promise<string | null>
   onSaved: (outcome: { path: string } | { failed: true } | null) => void
+  label?: string
+  title?: string
 }) {
   const [saving, setSaving] = useState(false)
   return (
     <Button
       variant="outline"
       size="sm"
+      title={title}
       disabled={saving}
       onClick={() => {
         setSaving(true)
@@ -30,7 +36,8 @@ export function SaveButton({
           .finally(() => setSaving(false))
       }}
     >
-      {saving ? 'Saving…' : 'Save as…'}
+      <Download size={12} aria-hidden />
+      {saving ? 'Saving…' : label}
     </Button>
   )
 }

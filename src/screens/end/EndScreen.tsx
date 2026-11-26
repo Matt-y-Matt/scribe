@@ -7,13 +7,18 @@ import { meetingTurns, speakerNames } from '@/engine/speakers'
 import type { MapStore } from '@/engine/store'
 import { draftsOf, listedCards, wrapUpOf } from '@/engine/summary'
 import { reasonOf, useBackend } from '@/lib/backend'
+import { useCleanupProgress } from '@/lib/jobs'
 import { logger } from '@/lib/logger'
+import { fileNameOf, transcriptText } from '@/lib/meeting-files'
 import { clock } from '../live/format'
 import { useMapState } from '../live/live-context'
+import { NowPlaying } from '../live/NowPlaying'
 import type { SessionActions, SessionStore } from '../live/session'
 import { ConfirmLists } from './ConfirmLists'
 import { Drafts } from './Drafts'
 import { ReadBack } from './ReadBack'
+import { SaidSearch } from './SaidSearch'
+import { SaveButton } from './SaveButton'
 import { SummaryPanel } from './SummaryPanel'
 
 // The end screen, UI_SPEC §3.3: where a meeting goes on Stop. The host reads
@@ -44,7 +49,12 @@ export function EndScreen({
   const segments = useStore(session, live => live.segments)
   const loopback = useStore(session, live => live.loopback)
   const cleaning = useStore(session, live => live.cleaning)
+  const cleanup = useCleanupProgress(meetingId)
   const [readingBack, setReadingBack] = useState(false)
+  /** Where the transcript file went, or that it could not be written. */
+  const [file, setFile] = useState<{ path: string } | { failed: true } | null>(
+    null
+  )
   // What was said, as the written summary reads it.
   const transcript = meetingTurns(
     segments,
@@ -154,6 +164,17 @@ export function EndScreen({
         <span className="text-secondary text-text-muted">
           Nothing is sent from this screen.
         </span>
+        <SaveButton
+          label="Transcript"
+          title="Save every line of the transcript as a text file"
+          save={() =>
+            backend.saveTextAs(
+              fileNameOf(meta, 'transcript', 'txt'),
+              transcriptText(meta, segments, loopback)
+            )
+          }
+          onSaved={setFile}
+        />
         <Button
           variant="outline"
           title="The actions, one person at a time, to read to the room"
@@ -167,6 +188,17 @@ export function EndScreen({
 
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+          {file && 'path' in file && (
+            <p role="status" className="text-secondary break-words">
+              Transcript saved to {file.path}
+            </p>
+          )}
+          {file && 'failed' in file && (
+            <p role="alert" className="text-secondary">
+              The transcript could not be written there. Try another folder.
+            </p>
+          )}
+          <SaidSearch search={actions.search} onPlay={actions.seekPlay} />
           <p className="text-body text-text-muted">
             Untick what should not be in the summary. Click any text to fix it.
             Every action wants an owner and a date before it leaves the room.
@@ -178,6 +210,11 @@ export function EndScreen({
             onPlay={actions.playSpan}
           />
           <Drafts drafts={draftsOf(state, state.meeting.title)} />
+          <NowPlaying
+            session={session}
+            actions={actions}
+            className="sticky bottom-0 mt-auto self-center"
+          />
         </div>
         <aside className="flex w-[400px] shrink-0 flex-col border-l bg-surface">
           {saved.isError ? (
@@ -187,10 +224,17 @@ export function EndScreen({
           ) : (
             saved.data && (
               <SummaryPanel
+                meetingId={meetingId}
+                backend={backend}
                 state={state}
                 meta={meta}
                 transcript={transcript}
-                cleaning={cleaning}
+                cleaning={
+                  cleaning && {
+                    ...cleaning,
+                    startedAtMs: cleanup?.startedAtMs,
+                  }
+                }
                 initial={saved.data}
                 ask={body => backend.ollamaChat(body)}
                 saveAs={(fileName, text) => backend.saveTextAs(fileName, text)}

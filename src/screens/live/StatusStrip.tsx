@@ -372,11 +372,13 @@ export function StatusStrip() {
       <button
         type="button"
         aria-label="Search this meeting"
-        title="Search this meeting (Ctrl+K)"
-        className="flex size-7 items-center justify-center rounded-md text-text-muted transition-opacity duration-150 ease-out hover:bg-surface-2"
+        title="Search what was said, the topics and the cards (Ctrl+K)"
+        className="flex h-7 items-center gap-1.5 rounded-md border px-2 text-secondary transition-opacity duration-150 ease-out hover:bg-surface-2"
         onClick={openPalette}
       >
-        <Search size={16} aria-hidden />
+        <Search size={14} aria-hidden className="text-text-muted" />
+        Search
+        <kbd className="font-mono text-meta text-text-muted">Ctrl K</kbd>
       </button>
       <button
         type="button"

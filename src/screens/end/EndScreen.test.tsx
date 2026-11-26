@@ -15,6 +15,7 @@ import { BackendContext, BackendError, type Backend } from '@/lib/backend'
 import { fixtureBackend } from '@/lib/fixture-backend'
 import { FIXTURE_PINS, fixtureStore } from '../live/fixture'
 import { fixtureSession } from '../live/fixture-session'
+import type { SessionActions } from '../live/session'
 import { EndScreen } from './EndScreen'
 
 function show(
@@ -22,6 +23,7 @@ function show(
     store?: MapStore
     summaries?: Record<string, Summary>
     backend?: Partial<Backend>
+    actions?: Partial<SessionActions>
   } = {}
 ) {
   const store = options.store ?? fixtureStore({ pins: FIXTURE_PINS })
@@ -42,7 +44,7 @@ function show(
         <EndScreen
           store={store}
           session={session}
-          actions={{ ...actions, leave, playSpan }}
+          actions={{ ...actions, leave, playSpan, ...options.actions }}
         />
       </BackendContext>
     </QueryClientProvider>
@@ -54,6 +56,39 @@ const summaryText = () =>
   screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Summary text' })
 
 describe('EndScreen', () => {
+  it('saves every line of the transcript as a text file', async () => {
+    const saveTextAs = vi.fn<Backend['saveTextAs']>(
+      async fileName => `D:\\Minutes\\${fileName}`
+    )
+    show({ backend: { saveTextAs } })
+    fireEvent.click(screen.getByRole('button', { name: 'Transcript' }))
+    await waitFor(() => expect(saveTextAs).toHaveBeenCalledTimes(1))
+    const [fileName, text] = saveTextAs.mock.calls[0] ?? []
+    expect(fileName).toMatch(
+      /^Custore weekly team meeting.* - transcript\.txt$/
+    )
+    expect(text).toMatch(/^\[\d\d:\d\d\] \S.*: \S/m)
+    expect(
+      await screen.findByText(/^Transcript saved to D:\\Minutes\\Custore/)
+    ).toBeVisible()
+  })
+
+  it('finds what was said and plays on from there', async () => {
+    const seekPlay = vi.fn()
+    show({ actions: { seekPlay } })
+    fireEvent.change(
+      screen.getByRole('searchbox', { name: 'Search what was said' }),
+      { target: { value: 'polos' } }
+    )
+    const found = await screen.findByRole('list', { name: 'Lines found' })
+    const first = within(found).getAllByRole('button')[0]
+    if (!first) throw new Error('no line found')
+    expect(first).toHaveTextContent(/polos/i)
+    fireEvent.click(first)
+    expect(seekPlay).toHaveBeenCalledTimes(1)
+    expect(seekPlay.mock.calls[0]?.[0]).toEqual(expect.any(Number))
+  })
+
   it('opens with everything ticked and a summary already written', async () => {
     const { store } = show()
     const text = await summaryText()
@@ -304,10 +339,12 @@ describe('EndScreen', () => {
       'TRANSCRIPT OF THIS STRETCH'
     )
     expect(ollamaChat.mock.calls[0]?.[0]).toContain('"model":"qwen3.5:9b"')
-    expect(text.value).toContain('## Discussed\n\n### CLA quote')
+    expect(text.value).toContain('## Discussion\n\n### CLA quote')
     // What is ticked leads the lists; what the reading found is added once.
-    expect(text.value).toContain('- **Kabs**: Call Ross')
-    expect(text.value).toContain('- **Ant**: Send the mockups, due Wednesday')
+    expect(text.value).toContain('- [ ] **Kabs**: Call Ross')
+    expect(text.value).toContain(
+      '- [ ] **Ant**: Send the mockups (due Wednesday)'
+    )
     expect(text.value.match(/Send the mockups/g)).toHaveLength(1)
     expect(text.value).toContain(
       '## Open questions\n- Whether names are in scope.'
@@ -324,10 +361,10 @@ describe('EndScreen', () => {
 
     // A preset is one click away, and Written reads the meeting again.
     fireEvent.click(screen.getByRole('radio', { name: 'Decisions & actions' }))
-    expect(text.value).not.toContain('## Discussed')
+    expect(text.value).not.toContain('## Discussion')
     const calls = ollamaChat.mock.calls.length
     fireEvent.click(screen.getByRole('radio', { name: 'Written' }))
-    await waitFor(() => expect(text.value).toContain('## Discussed'))
+    await waitFor(() => expect(text.value).toContain('## Discussion'))
     expect(ollamaChat.mock.calls.length).toBeGreaterThan(calls)
   })
 
@@ -341,7 +378,7 @@ describe('EndScreen', () => {
     })
     show({ backend: { ollamaChat } })
     const text = await summaryText()
-    await waitFor(() => expect(text.value).toContain('## Discussed'))
+    await waitFor(() => expect(text.value).toContain('## Discussion'))
     expect(
       ollamaChat.mock.calls.some(([body]) =>
         body.includes('"model":"qwen3.5:4b"')
@@ -358,7 +395,7 @@ describe('EndScreen', () => {
       await screen.findByText(/did not answer, so this is the list/)
     ).toBeVisible()
     expect(text.value).toContain('## Decisions')
-    expect(text.value).not.toContain('## Discussed')
+    expect(text.value).not.toContain('## Discussion')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(
       screen.getByRole('radio', { name: 'Decisions & actions' })
@@ -438,10 +475,10 @@ describe('EndScreen', () => {
     const text = await summaryText()
     await waitFor(() => expect(text.value).toContain('## Decisions'))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save as…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
     await waitFor(() => expect(saveTextAs).toHaveBeenCalledTimes(1))
     const [fileName, written] = saveTextAs.mock.calls[0] ?? []
-    expect(fileName).toMatch(/^Custore weekly team meeting.*\.md$/)
+    expect(fileName).toMatch(/^Custore weekly team meeting.* - summary\.md$/)
     expect(written).toBe(text.value)
     expect(
       await screen.findByText(/^Saved to D:\\Minutes\\Custore/)
@@ -457,7 +494,7 @@ describe('EndScreen', () => {
       )
     show({ backend: { saveTextAs } })
     await summaryText()
-    const button = screen.getByRole('button', { name: 'Save as…' })
+    const button = screen.getByRole('button', { name: 'Download' })
 
     fireEvent.click(button)
     await waitFor(() => expect(button).toBeEnabled())

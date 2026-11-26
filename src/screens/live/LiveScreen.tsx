@@ -13,6 +13,7 @@ import {
   type LiveContextValue,
 } from './live-context'
 import { COLLAPSE_ZOOM, MapCanvas } from './MapCanvas'
+import { NowPlaying } from './NowPlaying'
 import { Palette } from './Palette'
 import { LastTime } from './LastTime'
 import { PinsRail } from './PinsRail'
@@ -259,6 +260,11 @@ export function LiveScreen({
               <TranscriptPanel />
             </aside>
           </div>
+          <NowPlaying
+            session={session}
+            actions={actions}
+            className="absolute bottom-[132px] left-1/2 -translate-x-1/2"
+          />
           <Timeline />
           {palette && <Palette onClose={() => setPalette(false)} />}
           {overlay}

@@ -1,5 +1,5 @@
 // `pnpm notes <transcript.jsonl> [--title <t>] [--people a,b] [--agenda x,y]
-//   [--loopback] [--live] [--summary] [--model <id>]`
+//   [--loopback] [--live] [--summary] [--model <id>] [--ctx <tokens>]`
 //
 // Runs a transcript through what a meeting runs it through, on the Ollama of
 // this PC, and prints the result to read: the turns the note-taker sees, the
@@ -54,6 +54,8 @@ const { values, positionals } = parseArgs({
     /** Print the turns the models are shown. */
     turns: { type: 'boolean', default: false },
     model: { type: 'string' },
+    /** The summary's context window, in tokens. */
+    ctx: { type: 'string' },
   },
 })
 const [path] = positionals
@@ -164,8 +166,11 @@ if (values.summary || both) {
       participants: meta.participants,
       agenda: meta.agenda,
       model,
+      contextTokens: values.ctx ? Number(values.ctx) : undefined,
       onProgress: (step, steps) =>
-        console.log(`  request ${step} of ${steps}…`),
+        console.log(
+          `  request ${step} of ${steps}… (${seconds(started)} so far)`
+        ),
     }
   )
   console.log('WRITTEN SUMMARY\n')

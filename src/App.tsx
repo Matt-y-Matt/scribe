@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { useApp } from './lib/app-state'
 import { BackendContext, tauriBackend } from './lib/backend'
 import { fixtureBackend } from './lib/fixture-backend'
+import { useCleanupEvents } from './lib/jobs'
 import { usePrefs } from './lib/prefs'
 import { queryClient } from './lib/query-client'
 import { Home } from './screens/home/Home'
@@ -20,6 +21,8 @@ function Shell() {
     isTauri() ? tauriBackend : fixtureBackend()
   )
   useEffect(() => void usePrefs.getState().load(), [])
+  // A clean-up goes on whichever screen is open; Home shows how far it is.
+  useCleanupEvents(backend)
 
   return (
     <QueryClientProvider client={queryClient}>

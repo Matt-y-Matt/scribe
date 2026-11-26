@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, Settings as SettingsIcon, TriangleAlert } from 'lucide-react'
 import { useDeferredValue, useState, type ReactNode } from 'react'
+import { CleanupProgressBar, SummaryProgressBar } from '@/components/Progress'
 import { Button } from '@/components/ui/button'
 import type { MeetingInfo, NewMeeting, SegmentFinal } from '@/ipc'
 import { useApp } from '@/lib/app-state'
 import { useBackend } from '@/lib/backend'
+import { useCleanupProgress, useSummaryProgress } from '@/lib/jobs'
 import { usePrefs } from '@/lib/prefs'
 import { cn } from '@/lib/utils'
 import { clock, wallClockMs } from '../live/format'
@@ -46,6 +48,19 @@ function Notice({ children }: { children: ReactNode }) {
       className="flex flex-col gap-2 rounded-md border bg-surface-2 p-3 text-body"
     >
       {children}
+    </div>
+  )
+}
+
+/** What the PC is still doing for a meeting: a bar under its row. */
+function Working({ meetingId }: { meetingId: string }) {
+  const summary = useSummaryProgress(meetingId)
+  const cleanup = useCleanupProgress(meetingId)
+  if (!summary && !cleanup) return null
+  return (
+    <div className="flex flex-col gap-1.5 px-2 pb-2">
+      {cleanup && <CleanupProgressBar progress={cleanup} compact />}
+      {summary && <SummaryProgressBar progress={summary} compact />}
     </div>
   )
 }
@@ -96,6 +111,7 @@ function MeetingRow({
           </span>
         )}
       </button>
+      <Working meetingId={meeting.id} />
       {lines.length > 0 && (
         <ul aria-label={`Matches in ${meeting.title}`} className="pb-1">
           {lines.slice(0, MAX_LINES).map(line => (

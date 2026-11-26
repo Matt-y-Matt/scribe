@@ -40,6 +40,11 @@ export interface SessionState {
   /** 20 per second of meeting, each 0–255. */
   peaks: readonly number[]
   playback: { playing: boolean; tMs: number }
+  /**
+   * The recording was paused so the room could hear part of it played back
+   * without it being recorded again. It goes on when the playback stops.
+   */
+  pausedForPlayback: boolean
   highlights: readonly Highlight[]
   /**
    * Actions still open from earlier meetings with this meeting's title:
@@ -116,6 +121,7 @@ export const emptySession = (
   levels: { laptop: 0, system: 0 },
   peaks: [],
   playback: { playing: false, tMs: 0 },
+  pausedForPlayback: false,
   highlights: [],
   lastTime: [],
   lastTimeDone: [],
