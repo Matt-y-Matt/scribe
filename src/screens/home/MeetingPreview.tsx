@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { Pin, Sparkles } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { SummaryProgressBar } from '@/components/Progress'
+import { ImportProgressBar, SummaryProgressBar } from '@/components/Progress'
 import { Button } from '@/components/ui/button'
 import type { CardRow, MeetingInfo } from '@/ipc'
 import { useApp } from '@/lib/app-state'
 import { useBackend } from '@/lib/backend'
 import { dueNote, lateText } from '@/lib/due'
-import { useSummaryProgress, WRITTEN } from '@/lib/jobs'
+import { useImportProgress, useSummaryProgress, WRITTEN } from '@/lib/jobs'
 import {
   fileNameOf,
   metaOf,
@@ -226,6 +226,7 @@ export function MeetingPreview({
     staleTime: 0,
   })
 
+  const imported = useImportProgress(meeting.id)
   const recorded = meeting.started_at_ms !== null
   const unfinished = recorded && meeting.ended_at_ms === null
   const open = (atMs?: number) =>
@@ -244,11 +245,13 @@ export function MeetingPreview({
           )}
           <p className="font-mono text-meta text-text-muted">
             {when.format(meeting.created_at_ms)} ·{' '}
-            {!recorded
-              ? 'not recorded'
-              : unfinished
-                ? 'not finished'
-                : clock(meeting.duration_ms)}
+            {imported
+              ? 'imported recording'
+              : !recorded
+                ? 'not recorded'
+                : unfinished
+                  ? 'not finished'
+                  : clock(meeting.duration_ms)}
           </p>
           {meeting.participants.length > 0 && (
             <p className="text-secondary text-text-muted">
@@ -277,6 +280,16 @@ export function MeetingPreview({
         <MeetingMenu meeting={meeting} onRename={() => setRenaming(true)} />
       </header>
 
+      {imported && (
+        <section aria-label="Import" className="flex flex-col gap-2">
+          <ImportProgressBar progress={imported} />
+          <p className="text-secondary text-text-muted">
+            The speech model on this PC is transcribing the file. The summary is
+            written when it is done; you can leave this screen.
+          </p>
+        </section>
+      )}
+
       {recorded && !unfinished && <WrittenSummary meeting={meeting} />}
 
       {meeting.agenda.length > 0 && (
@@ -296,7 +309,7 @@ export function MeetingPreview({
         <p role="alert" className="text-body">
           The notes of this meeting could not be read.
         </p>
-      ) : !outline ? null : outline.cards === 0 &&
+      ) : !outline || imported ? null : outline.cards === 0 &&
         outline.pinned.length === 0 ? (
         <p className="text-body text-text-muted">
           {recorded

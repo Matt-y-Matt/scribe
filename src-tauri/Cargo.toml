@@ -38,6 +38,10 @@ vad = { path = "../crates/vendor/anarlog/vad", features = ["silero-onnx"] }
 # output device.
 anlg-audio-utils = { path = "../crates/vendor/anarlog/audio-utils", package = "audio-utils" }
 rodio = { version = "0.22", default-features = false, features = ["playback"] }
+# Importing a recording made elsewhere: decoding (mp3, AAC/m4a, wav, flac,
+# ogg) and the vendored resampler capture already uses, to 16 kHz.
+symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "alac"] }
+anlg-resampler = { path = "../crates/vendor/anarlog/resampler", package = "resampler", default-features = false }
 # Speech to text: the official sherpa-onnx bindings (DECISIONS 2026-11-19).
 sherpa-onnx = "2.0.1"
 hound = "3.5"

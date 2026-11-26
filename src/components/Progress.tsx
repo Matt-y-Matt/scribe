@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   summaryEstimate,
   type CleanupProgress,
+  type ImportJob,
   type SummaryProgress,
 } from '@/lib/jobs'
 import { cn } from '@/lib/utils'
@@ -84,6 +85,47 @@ export function SummaryProgressBar({
         </span>
       </p>
       <ProgressBar share={share} label="Writing the summary" />
+    </div>
+  )
+}
+
+/** A recording file being read and transcribed into a meeting. */
+export function ImportProgressBar({
+  progress,
+  compact = false,
+}: {
+  progress: ImportJob
+  compact?: boolean
+}) {
+  const now = useNow()
+  const reading = progress.stage === 'reading'
+  // Reading is quick next to transcribing: it is the first tenth of the bar.
+  const inStage = progress.of > 0 ? Math.min(1, progress.done / progress.of) : 0
+  const share = reading ? inStage * 0.1 : 0.1 + inStage * 0.9
+  const elapsed = now - progress.startedAtMs
+  const leftMs =
+    !reading && inStage > 0.02 ? (elapsed / share) * (1 - share) : null
+  const what = reading ? 'Reading the recording' : 'Transcribing the recording'
+  return (
+    <div className="flex flex-col gap-1">
+      <p
+        role="status"
+        className={cn(
+          'flex gap-2 text-text-muted',
+          compact ? 'text-meta' : 'text-secondary'
+        )}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {compact || progress.of === 0
+            ? what
+            : `${what}: ${Math.floor(progress.done / 60)} of ${Math.ceil(progress.of / 60)} min.`}
+        </span>
+        <span className="shrink-0 font-mono tabular-nums">
+          {Math.round(share * 100)}%
+          {leftMs !== null && ` · ${timeLeft(leftMs)}`}
+        </span>
+      </p>
+      <ProgressBar share={share} label={what} />
     </div>
   )
 }

@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::audio::playback::PlaybackState;
 use crate::audio::SourceKind;
 use crate::session::cleanup::{self, Cleaned};
+use crate::session::import::{self, ImportStage};
 use crate::session::recovery::{self, Recovered};
 use crate::session::{
     audio_dir, peaks_path, AudioLevels, AudioPeaks, CaptureStatus, RecState, RecordingState,
@@ -75,6 +76,22 @@ pub struct TranscriptCleanup {
     pub total: u32,
 }
 
+/// `import:progress` — a recording file being made into a meeting: how far
+/// the stage is, in seconds of audio (`total` is 0 when the file does not
+/// say how long it is).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct ImportProgress {
+    pub meeting_id: String,
+    pub stage: ImportStage,
+    pub done: u32,
+    pub total: u32,
+    /// True on the last event: imported, or failed and removed.
+    pub finished: bool,
+    /// Why it failed, on the last event.
+    pub error: Option<String>,
+}
+
+event!(ImportProgress, "import:progress");
 event!(SegmentFinal, "segment:final");
 event!(TranscriptCleanup, "transcript:cleanup");
 event!(RecordingState, "recording:state");
@@ -207,6 +224,7 @@ pub async fn rename_meeting(
 pub async fn delete_meeting(state: State<'_, AppState>, meeting_id: String) -> CommandResult<()> {
     if state.session.is_active(&meeting_id).await
         || state.cleaning.lock().await.as_deref() == Some(meeting_id.as_str())
+        || state.importing.lock().await.contains(&meeting_id)
     {
         return Err(AppError::Busy);
     }
@@ -311,6 +329,113 @@ pub async fn save_text_as(
         .await
         .map_err(|error| AppError::Storage(error.to_string()))?;
     Ok(Some(path.display().to_string()))
+}
+
+/// The recording files Scribe can make a meeting from.
+const AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "mp4", "aac", "wav", "flac", "ogg"];
+
+/// Makes a meeting out of a recording made elsewhere (session/import.rs):
+/// the file at `path`, dropped on the window, or one the person picks in
+/// Windows' own Open dialog when `path` is null. Returns the new meeting at
+/// once, or nothing when the dialog was closed; the reading and the
+/// transcribing go on behind, told by `import:progress` events. The meeting
+/// is removed again if the file cannot be read.
+#[tauri::command]
+#[specta::specta]
+pub async fn import_recording(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: Option<String>,
+    model_id: String,
+) -> CommandResult<Option<MeetingInfo>> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let recording = state.session.state().await;
+    if matches!(recording.state, RecState::Recording | RecState::Paused) {
+        return Err(AppError::Busy);
+    }
+    let path = match path {
+        Some(path) => std::path::PathBuf::from(path),
+        None => {
+            let picked = app
+                .dialog()
+                .file()
+                .add_filter("Recordings", AUDIO_EXTENSIONS)
+                .blocking_pick_file();
+            let Some(picked) = picked else {
+                return Ok(None);
+            };
+            picked
+                .into_path()
+                .map_err(|error| AppError::Storage(error.to_string()))?
+        }
+    };
+    if !path.is_file() {
+        return Err(AppError::NotFound);
+    }
+    let title = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().trim().to_string())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "Imported recording".into());
+    let id = crate::session::new_id("m");
+    let meeting = state
+        .store
+        .create_meeting(
+            &id,
+            &NewMeeting {
+                title,
+                agenda: Vec::new(),
+                mode: crate::store::MeetingMode::Group,
+                participants: Vec::new(),
+            },
+        )
+        .await?;
+    state.importing.lock().await.insert(id.clone());
+
+    let deps = state.deps.clone();
+    let importing = state.importing.clone();
+    tauri::async_runtime::spawn(async move {
+        let last = std::sync::Mutex::new(Instant::now() - Duration::from_secs(1));
+        let (progress_app, progress_id) = (app.clone(), id.clone());
+        let result = import::import(&deps, &id, &path, &model_id, move |stage, done, total| {
+            let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            // At most four events a second.
+            if last.elapsed() >= Duration::from_millis(250) {
+                *last = Instant::now();
+                let _ = ImportProgress {
+                    meeting_id: progress_id.clone(),
+                    stage,
+                    done,
+                    total,
+                    finished: false,
+                    error: None,
+                }
+                .emit(&progress_app);
+            }
+        })
+        .await;
+        if let Err(error) = &result {
+            log::warn!("the recording could not be imported: {error}");
+            if let Err(error) = crate::session::remove_meeting_files(&deps.data_dir, &id) {
+                log::warn!("the files of a failed import were left behind: {error}");
+            }
+            if let Err(error) = deps.store.delete_meeting(&id).await {
+                log::warn!("a failed import was left in the list: {error}");
+            }
+        }
+        importing.lock().await.remove(&id);
+        let _ = ImportProgress {
+            meeting_id: id,
+            stage: ImportStage::Transcribing,
+            done: 0,
+            total: 0,
+            finished: true,
+            error: result.err(),
+        }
+        .emit(&app);
+    });
+    Ok(Some(meeting))
 }
 
 /// Every action not yet marked done, across meetings, oldest first.
@@ -766,6 +891,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             get_summary,
             save_summary,
             save_text_as,
+            import_recording,
             open_actions,
             set_card_done,
             start,
@@ -802,6 +928,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             ModelDownload,
             PlaybackState,
             TranscriptCleanup,
+            ImportProgress,
         ])
 }
 

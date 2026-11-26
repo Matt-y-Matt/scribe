@@ -4,4 +4,6 @@ mod pcm;
 mod playback;
 
 pub use pcm::*;
-pub use playback::open_default_playback_sink;
+pub use playback::{
+    default_output_device_id, open_default_playback_sink, open_default_playback_sink_with,
+};

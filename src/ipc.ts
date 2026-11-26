@@ -95,6 +95,22 @@ async saveTextAs(fileName: string, text: string) : Promise<Result<string | null,
 }
 },
 /**
+ * Makes a meeting out of a recording made elsewhere (session/import.rs):
+ * the file at `path`, dropped on the window, or one the person picks in
+ * Windows' own Open dialog when `path` is null. Returns the new meeting at
+ * once, or nothing when the dialog was closed; the reading and the
+ * transcribing go on behind, told by `import:progress` events. The meeting
+ * is removed again if the file cannot be read.
+ */
+async importRecording(path: string | null, modelId: string) : Promise<Result<MeetingInfo | null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_recording", { path, modelId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Every action not yet marked done, across meetings, oldest first.
  */
 async openActions() : Promise<Result<OpenAction[], AppError>> {
@@ -360,6 +376,7 @@ export const events = __makeEvents__<{
 audioLevels: AudioLevels,
 audioPeaks: AudioPeaks,
 captureStatus: CaptureStatus,
+importProgress: ImportProgress,
 modelDownload: ModelDownload,
 playbackState: PlaybackState,
 recordingState: RecordingState,
@@ -369,6 +386,7 @@ transcriptCleanup: TranscriptCleanup
 audioLevels: "audio:levels",
 audioPeaks: "audio:peaks",
 captureStatus: "capture:status",
+importProgress: "import:progress",
 modelDownload: "model:download",
 playbackState: "playback:state",
 recordingState: "recording:state",
@@ -438,6 +456,32 @@ export type Devices = { microphones: string[];
  */
 default_microphone: string | null }
 export type Highlight = { id: string; meeting_id: string; t0_ms: number; t1_ms: number; label: string }
+/**
+ * `import:progress` — a recording file being made into a meeting: how far
+ * the stage is, in seconds of audio (`total` is 0 when the file does not
+ * say how long it is).
+ */
+export type ImportProgress = { meeting_id: string; stage: ImportStage; done: number; total: number; 
+/**
+ * True on the last event: imported, or failed and removed.
+ */
+finished: boolean; 
+/**
+ * Why it failed, on the last event.
+ */
+error: string | null }
+/**
+ * Where an import is.
+ */
+export type ImportStage = 
+/**
+ * Decoding the file into the meeting's audio.
+ */
+"reading" | 
+/**
+ * Finding and transcribing what was said.
+ */
+"transcribing"
 export type MapEntity = "topic" | "card" | "suggestion"
 /**
  * One commit of the map engine: the rows as they are now, and the rows that

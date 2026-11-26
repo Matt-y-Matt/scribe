@@ -42,14 +42,34 @@ export interface CleanupProgress {
   startedAtMs: number
 }
 
+export interface ImportJob {
+  stage: 'reading' | 'transcribing'
+  /** Seconds of audio done, of how many (0: the file did not say). */
+  done: number
+  of: number
+  startedAtMs: number
+}
+
 interface Jobs {
   summaries: Readonly<Record<string, SummaryProgress>>
   cleaning: Readonly<Record<string, CleanupProgress>>
+  importing: Readonly<Record<string, ImportJob>>
+  /** Why the last import failed, until the next one starts. */
+  importFailed: string | null
 }
 
-export const jobs = createStore<Jobs>(() => ({ summaries: {}, cleaning: {} }))
+export const jobs = createStore<Jobs>(() => ({
+  summaries: {},
+  cleaning: {},
+  importing: {},
+  importFailed: null,
+}))
 
-const without = <T>(rows: Readonly<Record<string, T>>, key: string) => {
+/** How far a recording file being made into this meeting is, or null. */
+export const useImportProgress = (meetingId: string) =>
+  useStore(jobs, state => state.importing[meetingId] ?? null)
+
+export const without = <T>(rows: Readonly<Record<string, T>>, key: string) => {
   const { [key]: _gone, ...rest } = rows
   return rest
 }

@@ -157,6 +157,28 @@ export function fixtureBackend(overrides: Partial<FixtureData> = {}): Backend {
       }
     },
 
+    // A meeting made at once; no audio, so no progress follows.
+    importRecording: async path => {
+      const name = (path ?? 'Voice memo.m4a').split(/[\\/]/).pop() ?? ''
+      const row: MeetingInfo = {
+        id: `m_fixture_${++created}`,
+        title: name.replace(/\.[^.]+$/, '') || 'Imported recording',
+        created_at_ms: Date.now(),
+        started_at_ms: null,
+        ended_at_ms: null,
+        duration_ms: 0,
+        mode: 'group',
+        agenda: [],
+        participants: [],
+        loopback: false,
+        cleaned: false,
+      }
+      data.meetings = [row, ...data.meetings]
+      return row
+    },
+    onImportProgress: () => nothing,
+    onFileDrag: () => nothing,
+
     getSummary: async meetingId =>
       data.summaries[meetingId] ?? { markdown: null, layout: null },
     saveSummary: async (meetingId, summary) => {

@@ -3,6 +3,25 @@ use rodio::stream::{DeviceSinkBuilder, DeviceSinkError, MixerDeviceSink};
 use rodio::{DeviceTrait, cpal};
 
 pub fn open_default_playback_sink() -> Result<MixerDeviceSink, DeviceSinkError> {
+    open_default_playback_sink_with(log_audio_stream_error)
+}
+
+/// The id of the system's default output device right now, to notice that
+/// the user switched speakers or unplugged a headset.
+pub fn default_output_device_id() -> Option<String> {
+    cpal::default_host()
+        .default_output_device()
+        .and_then(|device| device.id().ok())
+        .map(|id| id.1)
+}
+
+/// Like [`open_default_playback_sink`], with `on_error` hearing stream
+/// errors, such as the device going away.
+pub fn open_default_playback_sink_with<F>(on_error: F) -> Result<MixerDeviceSink, DeviceSinkError>
+where
+    F: FnMut(cpal::StreamError) + Clone + Send + 'static,
+{
+    let open_builder = |builder: DeviceSinkBuilder| open_builder(builder, on_error.clone());
     DeviceSinkBuilder::from_default_device()
         .and_then(open_builder)
         .or_else(|original_err| {
@@ -24,10 +43,13 @@ pub fn open_default_playback_sink() -> Result<MixerDeviceSink, DeviceSinkError> 
         })
 }
 
-fn open_builder(builder: DeviceSinkBuilder) -> Result<MixerDeviceSink, DeviceSinkError> {
+fn open_builder<F>(builder: DeviceSinkBuilder, on_error: F) -> Result<MixerDeviceSink, DeviceSinkError>
+where
+    F: FnMut(cpal::StreamError) + Clone + Send + 'static,
+{
     // rodio's default callback uses eprintln!, which panics if writing to stderr fails.
     builder
-        .with_error_callback(log_audio_stream_error)
+        .with_error_callback(on_error)
         .open_sink_or_fallback()
         .map(disable_drop_log)
 }

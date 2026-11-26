@@ -32,6 +32,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// The meeting whose transcript is being cleaned up, if one is.
     pub cleaning: Arc<tokio::sync::Mutex<Option<String>>>,
+    /// Meetings being made from a recording file, by id.
+    pub importing: Arc<tokio::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 /// Sends the session's news to the webview as typed Tauri events.
@@ -74,7 +76,7 @@ fn audio_source() -> Arc<dyn Source> {
     Arc::new(DeviceSource)
 }
 
-fn detector() -> Box<dyn SpeechDetector> {
+pub(crate) fn detector() -> Box<dyn SpeechDetector> {
     match SileroDetector::new() {
         Ok(detector) => Box::new(detector),
         Err(error) => {
@@ -146,6 +148,7 @@ impl AppState {
             playback,
             http: reqwest::Client::new(),
             cleaning: Arc::default(),
+            importing: Arc::default(),
         })
     }
 }

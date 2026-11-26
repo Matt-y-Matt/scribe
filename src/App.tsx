@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { useApp } from './lib/app-state'
 import { BackendContext, tauriBackend } from './lib/backend'
 import { fixtureBackend } from './lib/fixture-backend'
+import { useImportEvents } from './lib/imports'
 import { useCleanupEvents } from './lib/jobs'
 import { usePrefs } from './lib/prefs'
 import { queryClient } from './lib/query-client'
@@ -23,6 +24,8 @@ function Shell() {
   useEffect(() => void usePrefs.getState().load(), [])
   // A clean-up goes on whichever screen is open; Home shows how far it is.
   useCleanupEvents(backend)
+  // So does a recording file being transcribed, then its summary.
+  useImportEvents(backend)
 
   return (
     <QueryClientProvider client={queryClient}>

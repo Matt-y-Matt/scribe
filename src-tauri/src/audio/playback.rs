@@ -132,9 +132,78 @@ enum Command {
 
 struct Playing {
     meeting_id: String,
+    dirs: Vec<PathBuf>,
+    end: Option<u64>,
     player: rodio::Player,
     playhead: Arc<AtomicU64>,
     done: Arc<AtomicBool>,
+    /// The playhead at the last tick, and since when it has not moved.
+    last: u64,
+    still_since: Instant,
+    /// The device was reopened once for this play already.
+    retried: bool,
+}
+
+/// How long the playhead may stand still before the device is taken to be
+/// dead: the device pulls audio every few tens of milliseconds.
+const STALL: Duration = Duration::from_millis(800);
+
+/// The output device, and whether it has gone away since it was opened.
+struct Output {
+    sink: rodio::stream::MixerDeviceSink,
+    /// The system's default device when this one was opened.
+    default_id: Option<String>,
+    broken: Arc<AtomicBool>,
+}
+
+impl Output {
+    fn open() -> Option<Self> {
+        let broken = Arc::new(AtomicBool::new(false));
+        let flag = broken.clone();
+        let sink = anlg_audio_utils::open_default_playback_sink_with(move |error| {
+            log::warn!("audio output stream error: {error}");
+            flag.store(true, Ordering::Relaxed);
+        })
+        .map_err(|error| log::error!("no output device for playback: {error}"))
+        .ok()?;
+        Some(Self {
+            sink,
+            default_id: anlg_audio_utils::default_output_device_id(),
+            broken,
+        })
+    }
+
+    /// The device went away, or the user switched to other speakers or a
+    /// headset since it was opened (a seek is the moment to follow them).
+    fn stale(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
+            || anlg_audio_utils::default_output_device_id() != self.default_id
+    }
+}
+
+fn start(
+    output: &Output,
+    meeting_id: String,
+    dirs: Vec<PathBuf>,
+    from: u64,
+    end: Option<u64>,
+    retried: bool,
+) -> Playing {
+    let source = ChunkSource::new(dirs.clone(), from, end);
+    let (playhead, done) = (source.playhead(), source.done());
+    let player = rodio::Player::connect_new(output.sink.mixer());
+    player.append(source);
+    Playing {
+        meeting_id,
+        dirs,
+        end,
+        player,
+        playhead,
+        done,
+        last: from,
+        still_since: Instant::now(),
+        retried,
+    }
 }
 
 /// The app's one player.
@@ -192,8 +261,10 @@ fn run(
     playing_flag: Arc<AtomicBool>,
 ) {
     // Opened on the first play and kept: opening a device takes far longer
-    // than a seek may (PRD F8.1: under 200 ms).
-    let mut device: Option<rodio::stream::MixerDeviceSink> = None;
+    // than a seek may (PRD F8.1: under 200 ms). Opened again when it went
+    // away, or the playhead stopped moving: a kept dead device played
+    // nothing, with the playhead standing still, until the app restarted.
+    let mut device: Option<Output> = None;
     let mut playing: Option<Playing> = None;
 
     let stop = |playing: &mut Option<Playing>| {
@@ -218,12 +289,14 @@ fn run(
             }) => {
                 let asked = Instant::now();
                 stop(&mut playing);
-                if device.is_none() {
-                    device = anlg_audio_utils::open_default_playback_sink()
-                        .map_err(|error| log::error!("no output device for playback: {error}"))
-                        .ok();
+                if device.as_ref().is_some_and(Output::stale) {
+                    log::info!("the output device changed: opening it again");
+                    device = None;
                 }
-                let Some(device) = device.as_ref() else {
+                if device.is_none() {
+                    device = Output::open();
+                }
+                let Some(output) = device.as_ref() else {
                     on_state(PlaybackState {
                         meeting_id,
                         playing: false,
@@ -231,39 +304,69 @@ fn run(
                     });
                     continue;
                 };
-                let source =
-                    ChunkSource::new(dirs, samples_of_ms(from_ms), to_ms.map(samples_of_ms));
-                let (playhead, done) = (source.playhead(), source.done());
-                let player = rodio::Player::connect_new(device.mixer());
-                player.append(source);
+                let now = start(
+                    output,
+                    meeting_id,
+                    dirs,
+                    samples_of_ms(from_ms),
+                    to_ms.map(samples_of_ms),
+                    false,
+                );
                 playing_flag.store(true, Ordering::Relaxed);
                 log::info!("playback started in {} ms", asked.elapsed().as_millis());
                 on_state(PlaybackState {
-                    meeting_id: meeting_id.clone(),
+                    meeting_id: now.meeting_id.clone(),
                     playing: true,
                     t_ms: from_ms,
                 });
-                playing = Some(Playing {
-                    meeting_id,
-                    player,
-                    playhead,
-                    done,
-                });
+                playing = Some(now);
             }
             Ok(Command::Stop) => stop(&mut playing),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let Some(now) = playing.as_ref() else {
+                let Some(now) = playing.as_mut() else {
                     continue;
                 };
                 if now.done.load(Ordering::Relaxed) && now.player.empty() {
                     stop(&mut playing);
-                } else {
-                    on_state(PlaybackState {
-                        meeting_id: now.meeting_id.clone(),
-                        playing: true,
-                        t_ms: ms_of_samples(now.playhead.load(Ordering::Relaxed)),
-                    });
+                    continue;
                 }
+                let at = now.playhead.load(Ordering::Relaxed);
+                if at != now.last {
+                    now.last = at;
+                    now.still_since = Instant::now();
+                }
+                let broken = device
+                    .as_ref()
+                    .is_some_and(|output| output.broken.load(Ordering::Relaxed));
+                if broken || now.still_since.elapsed() >= STALL {
+                    // The device is gone or not pulling audio: open it again
+                    // and go on from where it stopped, once per play.
+                    let Some(was) = playing.take() else { continue };
+                    was.player.stop();
+                    device = if was.retried { None } else { Output::open() };
+                    match device.as_ref() {
+                        Some(output) => {
+                            log::warn!("playback stalled: the output device was opened again");
+                            playing =
+                                Some(start(output, was.meeting_id, was.dirs, at, was.end, true));
+                        }
+                        None => {
+                            log::error!("playback stalled and no output device plays");
+                            playing_flag.store(false, Ordering::Relaxed);
+                            on_state(PlaybackState {
+                                meeting_id: was.meeting_id,
+                                playing: false,
+                                t_ms: ms_of_samples(at),
+                            });
+                        }
+                    }
+                    continue;
+                }
+                on_state(PlaybackState {
+                    meeting_id: now.meeting_id.clone(),
+                    playing: true,
+                    t_ms: ms_of_samples(at),
+                });
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }

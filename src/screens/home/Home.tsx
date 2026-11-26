@@ -1,12 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Search, Settings as SettingsIcon, TriangleAlert } from 'lucide-react'
-import { useDeferredValue, useState, type ReactNode } from 'react'
-import { CleanupProgressBar, SummaryProgressBar } from '@/components/Progress'
+import {
+  FileAudio,
+  Search,
+  Settings as SettingsIcon,
+  TriangleAlert,
+} from 'lucide-react'
+import { useDeferredValue, useEffect, useState, type ReactNode } from 'react'
+import { useStore } from 'zustand'
+import {
+  CleanupProgressBar,
+  ImportProgressBar,
+  SummaryProgressBar,
+} from '@/components/Progress'
 import { Button } from '@/components/ui/button'
 import type { MeetingInfo, NewMeeting, SegmentFinal } from '@/ipc'
 import { useApp } from '@/lib/app-state'
-import { useBackend } from '@/lib/backend'
-import { useCleanupProgress, useSummaryProgress } from '@/lib/jobs'
+import { reasonOf, useBackend } from '@/lib/backend'
+import { importRecording } from '@/lib/imports'
+import {
+  jobs,
+  useCleanupProgress,
+  useImportProgress,
+  useSummaryProgress,
+} from '@/lib/jobs'
 import { usePrefs } from '@/lib/prefs'
 import { cn } from '@/lib/utils'
 import { clock, wallClockMs } from '../live/format'
@@ -52,13 +68,30 @@ function Notice({ children }: { children: ReactNode }) {
   )
 }
 
+/** The recording files that can be made into a meeting. */
+const AUDIO_FILE = /\.(mp3|m4a|mp4|aac|wav|flac|ogg)$/i
+
+/** Why a recording was not taken, for the host. */
+function refusal(error: unknown): string {
+  switch (reasonOf(error)) {
+    case 'busy':
+      return 'A meeting is being recorded. Import the file once it has stopped.'
+    case 'not_found':
+      return 'That file could not be found.'
+    default:
+      return 'The recording could not be imported. Try again.'
+  }
+}
+
 /** What the PC is still doing for a meeting: a bar under its row. */
 function Working({ meetingId }: { meetingId: string }) {
   const summary = useSummaryProgress(meetingId)
   const cleanup = useCleanupProgress(meetingId)
-  if (!summary && !cleanup) return null
+  const imported = useImportProgress(meetingId)
+  if (!summary && !cleanup && !imported) return null
   return (
     <div className="flex flex-col gap-1.5 px-2 pb-2">
+      {imported && <ImportProgressBar progress={imported} compact />}
       {cleanup && <CleanupProgressBar progress={cleanup} compact />}
       {summary && <SummaryProgressBar progress={summary} compact />}
     </div>
@@ -78,6 +111,7 @@ function MeetingRow({
   onSelect: () => void
 }) {
   const go = useApp(app => app.go)
+  const importing = useImportProgress(meeting.id) !== null
   const unfinished =
     meeting.started_at_ms !== null && meeting.ended_at_ms === null
   return (
@@ -103,7 +137,11 @@ function MeetingRow({
         </span>
         <span className="font-mono text-meta text-text-muted">
           {day.format(meeting.created_at_ms)} ·{' '}
-          {unfinished ? 'not finished' : clock(meeting.duration_ms)}
+          {importing
+            ? 'imported recording'
+            : unfinished
+              ? 'not finished'
+              : clock(meeting.duration_ms)}
         </span>
         {meeting.agenda.length > 0 && (
           <span className="truncate text-secondary text-text-muted">
@@ -225,6 +263,48 @@ export function Home({
       participants: [],
     }).catch(() => setStartFailed(true))
   }
+
+  // Recordings made elsewhere: picked in the Open dialog, or dropped.
+  const [dragging, setDragging] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
+  const failed = useStore(jobs, state => state.importFailed)
+  const importError =
+    refused ?? (failed && `The recording could not be imported: ${failed}.`)
+  const importFile = (path: string | null) => {
+    setRefused(null)
+    importRecording(backend, path, modelId)
+      .then(meeting => {
+        if (meeting) setChosen(meeting.id)
+      })
+      .catch((error: unknown) => setRefused(refusal(error)))
+  }
+  useEffect(
+    () =>
+      backend.onFileDrag(drag => {
+        if (drag.kind === 'over') {
+          setDragging(drag.paths.some(path => AUDIO_FILE.test(path)))
+          return
+        }
+        setDragging(false)
+        if (drag.kind === 'leave') return
+        const recordings = drag.paths.filter(path => AUDIO_FILE.test(path))
+        if (recordings.length === 0) {
+          setRefused(
+            'Only recordings can be dropped here: mp3, m4a, wav, flac or ogg files.'
+          )
+          return
+        }
+        setRefused(null)
+        for (const path of recordings) {
+          importRecording(backend, path, modelId)
+            .then(meeting => {
+              if (meeting) setChosen(meeting.id)
+            })
+            .catch((error: unknown) => setRefused(refusal(error)))
+        }
+      }),
+    [backend, modelId]
+  )
   const stillOwed = (owed.data ?? []).filter(
     row => !ticks.done.includes(row.card.id)
   ).length
@@ -258,6 +338,17 @@ export function Home({
 
   return (
     <main className="relative flex h-full bg-bg">
+      {dragging && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-accent bg-bg/90"
+        >
+          <p className="flex items-center gap-2 text-header font-semibold">
+            <FileAudio size={20} aria-hidden />
+            Drop to transcribe it and write its summary
+          </p>
+        </div>
+      )}
       <section
         aria-labelledby="home-title"
         className="flex w-[360px] shrink-0 flex-col gap-3 border-r bg-surface p-4"
@@ -288,6 +379,23 @@ export function Home({
         {startFailed && (
           <p role="alert" className="text-body">
             The meeting could not be started. Try again.
+          </p>
+        )}
+        <button
+          type="button"
+          title="Transcribe a recording made elsewhere (a phone, Zoom, Teams) and write its summary"
+          className="flex items-center gap-2 rounded-md border border-dashed px-2 py-1.5 text-left text-secondary text-text-muted transition-opacity duration-150 ease-out hover:bg-surface-2 hover:text-text"
+          onClick={() => importFile(null)}
+        >
+          <FileAudio size={14} aria-hidden className="shrink-0" />
+          <span>
+            <span className="font-semibold text-text">Import a recording</span>
+            {' · '}or drop an mp3, m4a or wav file here
+          </span>
+        </button>
+        {importError && (
+          <p role="alert" className="text-secondary">
+            {importError}
           </p>
         )}
 

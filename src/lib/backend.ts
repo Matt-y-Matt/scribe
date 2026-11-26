@@ -1,3 +1,4 @@
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { createContext, use } from 'react'
 import {
   commands,
@@ -9,6 +10,7 @@ import {
   type Cleaned,
   type Devices,
   type Highlight,
+  type ImportProgress,
   type MapPatch,
   type MapRows,
   type MeetingInfo,
@@ -32,6 +34,12 @@ import {
 
 export type Unlisten = () => void
 
+/** Files being dragged over the window: in, dropped, or taken away. */
+export type FileDrag =
+  | { kind: 'over'; paths: string[] }
+  | { kind: 'drop'; paths: string[] }
+  | { kind: 'leave' }
+
 export interface Backend {
   listMeetings(): Promise<MeetingInfo[]>
   getMeeting(meetingId: string): Promise<MeetingInfo>
@@ -49,6 +57,19 @@ export interface Backend {
   saveTextAs(fileName: string, text: string): Promise<string | null>
   unfinishedMeetings(): Promise<MeetingInfo[]>
   recoverMeeting(meetingId: string, modelId: string): Promise<Recovered>
+  /**
+   * Makes a meeting out of a recording file: the one at `path` (dropped on
+   * the window), or one picked in Windows' Open dialog when null. Resolves
+   * with the new meeting at once, or null when the dialog was closed; the
+   * transcribing goes on behind, told by `onImportProgress`.
+   */
+  importRecording(
+    path: string | null,
+    modelId: string
+  ): Promise<MeetingInfo | null>
+  onImportProgress(listener: (event: ImportProgress) => void): Unlisten
+  /** Files dragged over the window and dropped on it. */
+  onFileDrag(listener: (drag: FileDrag) => void): Unlisten
   /** The written summary; both fields null until one has been saved. */
   getSummary(meetingId: string): Promise<Summary>
   saveSummary(meetingId: string, summary: Summary): Promise<void>
@@ -163,6 +184,31 @@ export const tauriBackend: Backend = {
   unfinishedMeetings: () => ok(commands.unfinishedMeetings()),
   recoverMeeting: (meetingId, modelId) =>
     ok(commands.recoverMeeting(meetingId, modelId)),
+  importRecording: (path, modelId) =>
+    ok(commands.importRecording(path, modelId)),
+  onImportProgress: listener => listen(events.importProgress, listener),
+  onFileDrag: listener => {
+    let cancelled = false
+    let unlisten: (() => void) | undefined
+    void getCurrentWebview()
+      .onDragDropEvent(({ payload }) => {
+        if (payload.type === 'enter') {
+          listener({ kind: 'over', paths: payload.paths })
+        } else if (payload.type === 'drop') {
+          listener({ kind: 'drop', paths: payload.paths })
+        } else if (payload.type === 'leave') {
+          listener({ kind: 'leave' })
+        }
+      })
+      .then(stop => {
+        if (cancelled) stop()
+        else unlisten = stop
+      })
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  },
   getSummary: meetingId => ok(commands.getSummary(meetingId)),
   saveSummary: (meetingId, summary) =>
     done(commands.saveSummary(meetingId, summary)),

@@ -8,6 +8,7 @@
 //! audio files.
 
 pub mod cleanup;
+pub mod import;
 pub mod recovery;
 
 use std::fs::File;
