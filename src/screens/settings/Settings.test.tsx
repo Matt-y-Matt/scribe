@@ -2,9 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModelDownload } from '@/ipc'
-import { BackendContext, type Backend } from '@/lib/backend'
+import { BackendContext, BackendError, type Backend } from '@/lib/backend'
 import {
   fixtureBackend,
+  FIXTURE_ASSISTANT,
   FIXTURE_MODELS,
   type FixtureData,
 } from '@/lib/fixture-backend'
@@ -15,7 +16,7 @@ import { Settings } from './Settings'
 afterEach(() => usePrefs.setState(DEFAULT_PREFS))
 
 function show(
-  tab: 'audio' | 'speech' | 'appearance',
+  tab: 'audio' | 'speech' | 'assistant' | 'appearance',
   data: Partial<FixtureData> = {},
   patch: Partial<Backend> = {}
 ) {
@@ -96,6 +97,94 @@ describe('Settings, Appearance', () => {
     useTheme.setState({ preference: 'light' })
     show('appearance')
     expect(screen.getByRole('radio', { name: /^Light/ })).toBeChecked()
+  })
+})
+
+describe('Settings, Assistant', () => {
+  it('shows nothing to set up until the switch is on, then how to connect', async () => {
+    show('assistant')
+    const box = await screen.findByRole('checkbox', {
+      name: /Let my assistant read my meetings and add tasks/,
+    })
+    expect(box).not.toBeChecked()
+    expect(screen.getByText(/leave this PC/)).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Claude Desktop' })).toBeNull()
+
+    fireEvent.click(box)
+    const claude = await screen.findByRole('region', { name: 'Claude Desktop' })
+    expect(box).toBeChecked()
+    expect(screen.getByLabelText('Command for Claude Code')).toHaveTextContent(
+      'claude mcp add --scope user scribe -- "C:\\Program Files\\Scribe\\scribe-mcp.exe"'
+    )
+    expect(screen.getByLabelText('The program to start')).toHaveTextContent(
+      'C:\\Program Files\\Scribe\\scribe-mcp.exe'
+    )
+
+    fireEvent.click(
+      within(claude).getByRole('button', { name: 'Add Scribe to Claude' })
+    )
+    expect(await within(claude).findByRole('status')).toHaveTextContent(
+      'Quit Claude completely'
+    )
+    expect(within(claude).queryByRole('button')).toBeNull()
+  })
+
+  it('shuts the assistant out again', async () => {
+    const setAssistantAccess = vi.fn(async (enabled: boolean) => ({
+      ...FIXTURE_ASSISTANT,
+      enabled,
+    }))
+    show(
+      'assistant',
+      { assistant: { ...FIXTURE_ASSISTANT, enabled: true } },
+      { setAssistantAccess }
+    )
+    const box = await screen.findByRole('checkbox')
+    expect(box).toBeChecked()
+    fireEvent.click(box)
+    await vi.waitFor(() => expect(box).not.toBeChecked())
+    expect(setAssistantAccess).toHaveBeenCalledWith(false)
+    expect(screen.queryByRole('region', { name: 'Claude Code' })).toBeNull()
+  })
+
+  it('says so when Claude Desktop is not on this PC, or its file is not ours to read', async () => {
+    show('assistant', {
+      assistant: {
+        ...FIXTURE_ASSISTANT,
+        enabled: true,
+        claude_desktop: 'not_installed',
+      },
+    })
+    const claude = await screen.findByRole('region', { name: 'Claude Desktop' })
+    expect(claude).toHaveTextContent('Claude Desktop was not found on this PC.')
+    expect(within(claude).queryByRole('button')).toBeNull()
+  })
+
+  it('leaves Claude’s settings alone when they cannot be changed', async () => {
+    show(
+      'assistant',
+      { assistant: { ...FIXTURE_ASSISTANT, enabled: true } },
+      {
+        addToClaudeDesktop: async () => {
+          throw new BackendError({ kind: 'storage', detail: 'not valid JSON' })
+        },
+      }
+    )
+    const claude = await screen.findByRole('region', { name: 'Claude Desktop' })
+    fireEvent.click(
+      within(claude).getByRole('button', { name: 'Add Scribe to Claude' })
+    )
+    expect(await within(claude).findByRole('alert')).toHaveTextContent(
+      'It was left as it is.'
+    )
+  })
+
+  it('says so when the program for assistants is missing', async () => {
+    show('assistant', {
+      assistant: { ...FIXTURE_ASSISTANT, enabled: true, server_path: null },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('scribe-mcp.exe')
+    expect(screen.queryByRole('region', { name: 'Claude Desktop' })).toBeNull()
   })
 })
 

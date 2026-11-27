@@ -6,6 +6,7 @@ import {
   HomeSearch,
   PreMeetingSheet,
   SettingsAppearance,
+  SettingsAssistant,
   SettingsAudio,
   SettingsSpeech,
 } from './home/HomeFixtures'
@@ -43,5 +44,6 @@ export const SCREENS: Record<ScreenId, ComponentType> = {
   end: End,
   'settings-audio': SettingsAudio,
   'settings-speech': SettingsSpeech,
+  'settings-assistant': SettingsAssistant,
   'settings-appearance': SettingsAppearance,
 }

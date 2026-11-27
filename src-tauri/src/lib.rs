@@ -2,8 +2,10 @@
 //! and `store` arrived in M2; `scribe` comes in M3, `phones` in M4,
 //! `dispatch` in M5.
 
+pub mod assistants;
 pub mod audio;
 pub mod ipc;
+pub mod mcp;
 pub mod session;
 mod state;
 pub mod store;

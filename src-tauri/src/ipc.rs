@@ -13,6 +13,7 @@ use tauri::State;
 use tauri_specta::{collect_commands, collect_events, Builder, Event};
 use tokio_util::sync::CancellationToken;
 
+use crate::assistants::{self, ClaudeDesktop};
 use crate::audio::playback::PlaybackState;
 use crate::audio::SourceKind;
 use crate::session::cleanup::{self, Cleaned};
@@ -456,6 +457,65 @@ pub async fn set_card_done(
     Ok(state.store.set_card_done(&card_id, done).await?)
 }
 
+// ---- an assistant reading the meetings ----------------------------------------
+
+/// Where Scribe stands with the AI assistants on this PC (`crate::mcp`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AssistantAccess {
+    /// The user lets an assistant read meetings and add tasks. Off, the MCP
+    /// server answers every question with a refusal.
+    pub enabled: bool,
+    /// The MCP server program to point an assistant at; `None` when it is
+    /// not beside the app (a development build that has not built it).
+    pub server_path: Option<String>,
+    pub claude_desktop: ClaudeDesktop,
+}
+
+async fn assistant_access_now(state: &AppState) -> AssistantAccess {
+    let server = assistants::server_path();
+    AssistantAccess {
+        enabled: crate::mcp::access(&state.store).await,
+        claude_desktop: assistants::status(&assistants::claude_folders(), server.as_deref()),
+        server_path: server.map(|path| path.to_string_lossy().into_owned()),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn assistant_access(state: State<'_, AppState>) -> CommandResult<AssistantAccess> {
+    Ok(assistant_access_now(&state).await)
+}
+
+/// Lets assistants in, or shuts them out. This is a cloud switch (CLAUDE.md
+/// rule 4): on, what an assistant reads leaves this PC with it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_assistant_access(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> CommandResult<AssistantAccess> {
+    let value = if enabled { "true" } else { "false" };
+    state
+        .store
+        .set_setting(crate::mcp::ACCESS_KEY, value)
+        .await?;
+    Ok(assistant_access_now(&state).await)
+}
+
+/// Adds Scribe's MCP server to Claude Desktop's settings, on the user's
+/// click. `not_found` without Claude Desktop or without the server program.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_to_claude_desktop(state: State<'_, AppState>) -> CommandResult<AssistantAccess> {
+    let folders = assistants::claude_folders();
+    let server = assistants::server_path().ok_or(AppError::NotFound)?;
+    if folders.is_empty() {
+        return Err(AppError::NotFound);
+    }
+    assistants::add(&folders, &server).map_err(AppError::Storage)?;
+    Ok(assistant_access_now(&state).await)
+}
+
 // ---- recording ------------------------------------------------------------
 
 #[tauri::command]
@@ -894,6 +954,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             import_recording,
             open_actions,
             set_card_done,
+            assistant_access,
+            set_assistant_access,
+            add_to_claude_desktop,
             start,
             pause,
             resume,

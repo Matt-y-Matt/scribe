@@ -1,4 +1,5 @@
 import type {
+  AssistantAccess,
   Devices,
   Highlight,
   MapRows,
@@ -65,6 +66,13 @@ export interface FixtureData {
   summaries: Record<string, Summary>
   /** A download in progress, replayed to every listener. */
   download: ModelDownload | null
+  assistant: AssistantAccess
+}
+
+export const FIXTURE_ASSISTANT: AssistantAccess = {
+  enabled: false,
+  server_path: 'C:\\Program Files\\Scribe\\scribe-mcp.exe',
+  claude_desktop: 'not_added',
 }
 
 const IDLE: RecordingState = {
@@ -86,6 +94,7 @@ export function fixtureBackend(overrides: Partial<FixtureData> = {}): Backend {
     highlights: {},
     summaries: {},
     download: null,
+    assistant: FIXTURE_ASSISTANT,
     ...overrides,
   }
   let recording = IDLE
@@ -282,6 +291,18 @@ export function fixtureBackend(overrides: Partial<FixtureData> = {}): Backend {
     mapLoad: async meetingId =>
       data.maps[meetingId] ?? { topics: [], cards: [], suggestions: [] },
     mapSave: async () => undefined,
+    assistantAccess: async () => data.assistant,
+    setAssistantAccess: async enabled => {
+      data.assistant = { ...data.assistant, enabled }
+      return data.assistant
+    },
+    addToClaudeDesktop: async () => {
+      if (data.assistant.claude_desktop === 'not_installed') {
+        throw new BackendError({ kind: 'not_found' })
+      }
+      data.assistant = { ...data.assistant, claude_desktop: 'added' }
+      return data.assistant
+    },
     ollamaChat: async () => {
       throw new BackendError({ kind: 'local_ai', detail: 'no core' })
     },

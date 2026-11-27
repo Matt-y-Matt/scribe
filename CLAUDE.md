@@ -33,13 +33,14 @@ Scribe is a Windows desktop meeting secretary: it records the room, transcribes 
 - `powershell -File scripts/soak.ps1 [-Minutes 60] [-KillAtMinute 45] [-Loopback] [-Devices]` — a long meeting through the real session without the window, with memory readings; with a kill, recovery too
 - `cargo run --manifest-path src-tauri/Cargo.toml --example capture_probe` — microphone and loopback levels and utterances, nothing else; `--example fetch_model -- --data <folder>` downloads a speech model outside the app
 - `SCRIBE_TEST_AUDIO=<wav>` (debug builds only) makes `pnpm tauri dev` play that file as the microphone, in a loop
+- `cargo build --manifest-path src-tauri/Cargo.toml --bin scribe-mcp` — the MCP server an AI assistant starts (`target/debug/scribe-mcp.exe`); `SCRIBE_DATA_DIR=<folder>` points it at a copy of the data folder instead of the real one
 
 ## Layout
 - `src/` React app · `src/engine/` map engine, structurer, scribe intents (pure TS, no DOM, unit-tested)
 - `src/screens/` one folder per screen; `screens.ts` lists every `?screen=` state, `registry.tsx` maps it to a component
 - `src/styles/tokens.css` the only place colours live · `src/components/ui/` shadcn/ui (Base UI) components · `src/ipc.ts` generated, never edited
 - `scripts/` the `replay` and `screenshot` commands (run with tsx)
-- `src-tauri/src/` Rust: `audio/`, `stt/`, `session/`, `store/` (M2); `phones/` comes in M4. `state.rs` wires them for the app; `src-tauri/examples/` holds the tools above
+- `src-tauri/src/` Rust: `audio/`, `stt/`, `session/`, `store/` (M2); `phones/` comes in M4. `state.rs` wires them for the app; `mcp.rs` and `bin/scribe-mcp.rs` are the MCP server for assistants (a second program, same database); `src-tauri/examples/` holds the tools above
 - `src/lib/backend.ts` everything the screens ask of the Rust core, behind one interface; `fixture-backend.ts` is the stand-in for `?screen=` states and tests
 - `crates/vendor/` third-party crates copied by commit, each with its LICENSE
 - `join-page/` the phone web app (separate Vite project)

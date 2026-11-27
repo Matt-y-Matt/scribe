@@ -206,6 +206,12 @@ pub struct Highlight {
     pub label: String,
 }
 
+/// The column for what was not on the agenda, as the map engine names it
+/// (`UNPLANNED_TITLE` in src/engine/model.ts).
+const UNPLANNED_TITLE: &str = "Unplanned";
+/// The topic that holds actions added once the meeting is over.
+pub const FOLLOW_UP_TITLE: &str = "Follow-up";
+
 pub fn now_ms() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -771,6 +777,195 @@ impl Store {
         sqlx::query("UPDATE cards SET done_at_ms = ? WHERE id = ?")
             .bind(done.then(|| now_ms() as i64))
             .bind(card_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// One card of a map, or `None` when no card has that id.
+    pub async fn card(&self, card_id: &str) -> Result<Option<CardRow>> {
+        sqlx::query("SELECT * FROM cards WHERE id = ?")
+            .bind(card_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .as_ref()
+            .map(card_from)
+            .transpose()
+    }
+
+    /// A meeting's decisions and actions that were not dismissed, in the
+    /// order they came up.
+    pub async fn outcomes(&self, meeting_id: &str) -> Result<Vec<CardRow>> {
+        sqlx::query(
+            "SELECT * FROM cards WHERE meeting_id = ? AND kind IN ('decision', 'action') \
+             AND status != 'dismissed' ORDER BY created_t_ms, order_key, id",
+        )
+        .bind(meeting_id)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(card_from)
+        .collect()
+    }
+
+    /// Adds an action to a meeting that is over, under a "Follow-up" topic
+    /// in its Unplanned column, and returns it; `None` when there is no such
+    /// meeting. A meeting that never had a map (an imported recording) gets
+    /// the headers a new map starts with first, as the engine would seed
+    /// them, so the map still opens whole.
+    ///
+    /// The action counts as ticked on the end screen exactly when the
+    /// meeting has been wrapped up, so adding it never hides the others
+    /// from the list of what is owed (`open_actions`).
+    pub async fn add_action(
+        &self,
+        meeting_id: &str,
+        text: &str,
+        owner: Option<&str>,
+        due_text: Option<&str>,
+    ) -> Result<Option<CardRow>> {
+        let mut tx = self.pool.begin().await?;
+        let Some(meeting) =
+            sqlx::query("SELECT duration_ms, agenda_json FROM meetings WHERE id = ?")
+                .bind(meeting_id)
+                .fetch_optional(&mut *tx)
+                .await?
+        else {
+            return Ok(None);
+        };
+        let end_ms = ms(&meeting, "duration_ms")?;
+        let new_topic = "INSERT INTO topics (id, meeting_id, parent_id, title, kind, order_key, \
+             status, off_agenda, created_t_ms) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)";
+
+        let mapped: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM topics WHERE meeting_id = ?")
+            .bind(meeting_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if mapped == 0 {
+            let agenda = list_from(meeting.try_get("agenda_json")?);
+            for (index, title) in agenda.iter().enumerate() {
+                sqlx::query(new_topic)
+                    .bind(crate::session::new_id("t"))
+                    .bind(meeting_id)
+                    .bind(None::<String>)
+                    .bind(title)
+                    .bind(TopicKind::Header.as_str())
+                    .bind(index as f64)
+                    .bind(false)
+                    .bind(0)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+
+        let unplanned: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM topics WHERE meeting_id = ? AND kind = 'header' AND off_agenda = 1 \
+             ORDER BY order_key, id LIMIT 1",
+        )
+        .bind(meeting_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let header = match unplanned {
+            Some(id) => id,
+            None => {
+                let id = crate::session::new_id("t");
+                let after: f64 = sqlx::query_scalar(
+                    "SELECT COALESCE(MAX(order_key) + 1.0, 0.0) FROM topics \
+                     WHERE meeting_id = ? AND kind = 'header'",
+                )
+                .bind(meeting_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                sqlx::query(new_topic)
+                    .bind(&id)
+                    .bind(meeting_id)
+                    .bind(None::<String>)
+                    .bind(UNPLANNED_TITLE)
+                    .bind(TopicKind::Header.as_str())
+                    .bind(after)
+                    .bind(true)
+                    .bind(0)
+                    .execute(&mut *tx)
+                    .await?;
+                id
+            }
+        };
+
+        let follow_up: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM topics WHERE meeting_id = ? AND parent_id = ? AND kind = 'topic' \
+             AND title = ? ORDER BY order_key, id LIMIT 1",
+        )
+        .bind(meeting_id)
+        .bind(&header)
+        .bind(FOLLOW_UP_TITLE)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let topic = match follow_up {
+            Some(id) => id,
+            None => {
+                let id = crate::session::new_id("t");
+                let after: f64 = sqlx::query_scalar(
+                    "SELECT COALESCE(MAX(order_key) + 1.0, 0.0) FROM topics WHERE parent_id = ?",
+                )
+                .bind(&header)
+                .fetch_one(&mut *tx)
+                .await?;
+                sqlx::query(new_topic)
+                    .bind(&id)
+                    .bind(meeting_id)
+                    .bind(Some(&header))
+                    .bind(FOLLOW_UP_TITLE)
+                    .bind(TopicKind::Topic.as_str())
+                    .bind(after)
+                    .bind(true)
+                    .bind(end_ms)
+                    .execute(&mut *tx)
+                    .await?;
+                id
+            }
+        };
+
+        let id = crate::session::new_id("c");
+        let after: f64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(order_key) + 1.0, 0.0) FROM cards WHERE topic_id = ?",
+        )
+        .bind(&topic)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO cards (id, meeting_id, topic_id, kind, text, owner, due_text, status, \
+             source, created_t_ms, confirmed, order_key) \
+             VALUES (?1, ?2, ?3, 'action', ?4, ?5, ?6, 'accepted', 'scribe', ?7, \
+                     EXISTS (SELECT 1 FROM cards WHERE meeting_id = ?2 AND confirmed = 1), ?8)",
+        )
+        .bind(&id)
+        .bind(meeting_id)
+        .bind(&topic)
+        .bind(text)
+        .bind(owner)
+        .bind(due_text)
+        .bind(end_ms)
+        .bind(after)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.card(&id).await
+    }
+
+    // ---- settings the core keeps -----------------------------------------
+
+    /// A setting as the JSON it was saved as, or `None` when never set.
+    pub async fn setting(&self, key: &str) -> Result<Option<String>> {
+        sqlx::query_scalar("SELECT value_json FROM settings WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    pub async fn set_setting(&self, key: &str, value_json: &str) -> Result<()> {
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value_json) VALUES (?, ?)")
+            .bind(key)
+            .bind(value_json)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -1380,5 +1575,126 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[tokio::test]
+    async fn an_action_added_to_a_meeting_without_a_map_seeds_one() {
+        let store = Store::in_memory().await.unwrap();
+        store
+            .create_meeting("m_1", &new_meeting("Imported"))
+            .await
+            .unwrap();
+        store.mark_ended("m_1", 90_000).await.unwrap();
+
+        let added = store
+            .add_action("m_1", "Send the deck", Some("Matt"), Some("4 Dec"))
+            .await
+            .unwrap()
+            .expect("the meeting exists");
+        assert_eq!(added.kind, CardKind::Action);
+        assert_eq!(added.status, CardStatus::Accepted);
+        assert_eq!(added.source, ChangeSource::Scribe);
+        assert_eq!(added.created_t_ms, 90_000);
+        assert!(!added.confirmed);
+
+        let map = store.map_load("m_1").await.unwrap();
+        let mut headers: Vec<&TopicRow> = map
+            .topics
+            .iter()
+            .filter(|topic| topic.kind == TopicKind::Header)
+            .collect();
+        headers.sort_by(|a, b| a.order_key.total_cmp(&b.order_key));
+        let titles: Vec<&str> = headers.iter().map(|topic| topic.title.as_str()).collect();
+        assert_eq!(titles, ["A", "B", "C", UNPLANNED_TITLE]);
+        assert!(headers[3].off_agenda && !headers[0].off_agenda);
+        let follow_up = map
+            .topics
+            .iter()
+            .find(|topic| topic.id == added.topic_id)
+            .unwrap();
+        assert_eq!(follow_up.title, FOLLOW_UP_TITLE);
+        assert_eq!(follow_up.parent_id.as_deref(), Some(headers[3].id.as_str()));
+        assert!(follow_up.off_agenda);
+
+        // A second one joins the first under the same topic, after it.
+        let second = store
+            .add_action("m_1", "Book the room", None, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.topic_id, added.topic_id);
+        assert!(second.order_key > added.order_key);
+        assert_eq!(store.map_load("m_1").await.unwrap().topics.len(), 5);
+
+        assert!(store
+            .add_action("m_none", "Nothing", None, None)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn an_added_action_never_hides_the_others_from_what_is_owed() {
+        let store = Store::in_memory().await.unwrap();
+        store
+            .create_meeting("m_1", &new_meeting("Weekly"))
+            .await
+            .unwrap();
+        let mut unplanned = topic("t_u", UNPLANNED_TITLE);
+        unplanned.off_agenda = true;
+        unplanned.order_key = 1.0;
+        store
+            .map_save(&MapPatch {
+                topics: vec![topic("t_1", "A"), unplanned],
+                cards: vec![card("c_1", "t_1", "Call the supplier")],
+                ..MapPatch::default()
+            })
+            .await
+            .unwrap();
+
+        // Never wrapped up: nothing is ticked, and everything counts.
+        let loose = store
+            .add_action("m_1", "Send the deck", None, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!loose.confirmed);
+        assert_eq!(store.open_actions().await.unwrap().len(), 2);
+        assert_eq!(store.map_load("m_1").await.unwrap().topics.len(), 3);
+
+        // Wrapped up: the host left one ticked, so a new one is ticked too.
+        let mut kept = card("c_1", "t_1", "Call the supplier");
+        kept.confirmed = true;
+        let mut ticked = loose.clone();
+        ticked.confirmed = true;
+        store
+            .map_save(&MapPatch {
+                cards: vec![kept, ticked],
+                ..MapPatch::default()
+            })
+            .await
+            .unwrap();
+        let later = store
+            .add_action("m_1", "Book the room", None, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(later.confirmed);
+        assert_eq!(store.open_actions().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_setting_is_kept_and_replaced() {
+        let store = Store::in_memory().await.unwrap();
+        assert_eq!(store.setting("assistant_access").await.unwrap(), None);
+        store.set_setting("assistant_access", "true").await.unwrap();
+        store
+            .set_setting("assistant_access", "false")
+            .await
+            .unwrap();
+        assert_eq!(
+            store.setting("assistant_access").await.unwrap().as_deref(),
+            Some("false")
+        );
     }
 }

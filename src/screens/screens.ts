@@ -21,6 +21,7 @@ export const SCREEN_IDS = [
   'end',
   'settings-audio',
   'settings-speech',
+  'settings-assistant',
   'settings-appearance',
 ] as const
 

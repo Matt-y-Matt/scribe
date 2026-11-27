@@ -309,6 +309,21 @@ export function Home({
     row => !ticks.done.includes(row.card.id)
   ).length
 
+  // An assistant may have added or ticked a task while Scribe was behind
+  // another window (the MCP server writes to the same database), so what is
+  // owed is read again when the window is come back to. Not while a tick
+  // made here is still on screen to be undone: reading again would take the
+  // row away.
+  const ticked = ticks.done.length > 0
+  useEffect(() => {
+    if (ticked) return
+    const refresh = () => {
+      void queryClient.invalidateQueries({ queryKey: ['open-actions'] })
+    }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [queryClient, ticked])
+
   const toRecover = (unfinished.data ?? []).filter(
     meeting => !later.includes(meeting.id)
   )

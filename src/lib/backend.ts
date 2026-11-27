@@ -4,6 +4,7 @@ import {
   commands,
   events,
   type AppError,
+  type AssistantAccess,
   type AudioLevels,
   type AudioPeaks,
   type CaptureStatus,
@@ -77,6 +78,20 @@ export interface Backend {
   openActions(): Promise<OpenAction[]>
   /** Marks an action done, or open again, without its meeting being open. */
   setCardDone(cardId: string, done: boolean): Promise<void>
+
+  /**
+   * Whether an AI assistant on this PC (Claude Desktop, Claude Code, …) may
+   * read meetings and add tasks through Scribe's MCP server, and whether
+   * Claude Desktop has been pointed at it.
+   */
+  assistantAccess(): Promise<AssistantAccess>
+  /** A cloud switch: on, what the assistant reads leaves this PC with it. */
+  setAssistantAccess(enabled: boolean): Promise<AssistantAccess>
+  /**
+   * Writes Scribe's server into Claude Desktop's settings. Rejects with
+   * `not_found` without Claude Desktop, `storage` when its file is unreadable.
+   */
+  addToClaudeDesktop(): Promise<AssistantAccess>
 
   listDevices(): Promise<Devices>
   listModels(): Promise<ModelInfo[]>
@@ -214,6 +229,9 @@ export const tauriBackend: Backend = {
     done(commands.saveSummary(meetingId, summary)),
   openActions: () => ok(commands.openActions()),
   setCardDone: (cardId, isDone) => done(commands.setCardDone(cardId, isDone)),
+  assistantAccess: () => ok(commands.assistantAccess()),
+  setAssistantAccess: enabled => ok(commands.setAssistantAccess(enabled)),
+  addToClaudeDesktop: () => ok(commands.addToClaudeDesktop()),
 
   listDevices: () => ok(commands.listDevices()),
   listModels: () => ok(commands.listModels()),

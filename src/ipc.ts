@@ -132,6 +132,38 @@ async setCardDone(cardId: string, done: boolean) : Promise<Result<null, AppError
     else return { status: "error", error: e  as any };
 }
 },
+async assistantAccess() : Promise<Result<AssistantAccess, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("assistant_access") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lets assistants in, or shuts them out. This is a cloud switch (CLAUDE.md
+ * rule 4): on, what an assistant reads leaves this PC with it.
+ */
+async setAssistantAccess(enabled: boolean) : Promise<Result<AssistantAccess, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_assistant_access", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds Scribe's MCP server to Claude Desktop's settings, on the user's
+ * click. `not_found` without Claude Desktop or without the server program.
+ */
+async addToClaudeDesktop() : Promise<Result<AssistantAccess, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_to_claude_desktop") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async start(meetingId: string, options: StartOptions) : Promise<Result<RecordingState, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("start", { meetingId, options }) };
@@ -409,6 +441,20 @@ export type AppError = { kind: "no_microphone" } | { kind: "capture"; detail: st
  */
 export type AppInfo = { name: string; version: string }
 /**
+ * Where Scribe stands with the AI assistants on this PC (`crate::mcp`).
+ */
+export type AssistantAccess = { 
+/**
+ * The user lets an assistant read meetings and add tasks. Off, the MCP
+ * server answers every question with a refusal.
+ */
+enabled: boolean; 
+/**
+ * The MCP server program to point an assistant at; `None` when it is
+ * not beside the app (a development build that has not built it).
+ */
+server_path: string | null; claude_desktop: ClaudeDesktop }
+/**
  * `audio:levels`, at most 20 times a second.
  */
 export type AudioLevels = { sources: SourceLevel[] }
@@ -440,6 +486,10 @@ export type CardStatus = "proposed" | "accepted" | "dismissed"
  * Who made a change to the map.
  */
 export type ChangeSource = "engine" | "user" | "scribe"
+/**
+ * Whether Claude Desktop is on this PC, and whether it knows Scribe.
+ */
+export type ClaudeDesktop = "not_installed" | "not_added" | "added"
 export type Cleaned = { meeting_id: string; 
 /**
  * Lines heard again.

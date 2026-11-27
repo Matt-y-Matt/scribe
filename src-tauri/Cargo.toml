@@ -5,6 +5,9 @@ description = "Scribe, a meeting secretary that sits in the room"
 edition = "2021"
 rust-version = "1.82"
 publish = false
+# `src/bin/scribe-mcp.rs` is a second program (the MCP server an AI assistant
+# starts); `cargo run` and `tauri dev` still mean the app.
+default-run = "scribe"
 
 [lib]
 # The `_lib` suffix keeps the lib name distinct from the bin name, which
@@ -53,6 +56,8 @@ tokio-util = "0.7"
 # The store: sqlx directly, with SQLite and FTS5 built in (DECISIONS 2026-11-19).
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
 ulid = "1"
+# Dates in this PC's time zone, for what the MCP server tells an assistant.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "io-util", "net"] }
 futures-util = "0.3"
 

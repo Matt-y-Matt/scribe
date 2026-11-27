@@ -28,6 +28,8 @@ End screen ──▶ Rust dispatch (Telegram, SMTP, .ics)
 | `store/` | SQLite schema + migrations; FTS5 on segments; the map's rows; retention job (M5) | `sqlx` |
 | `dispatch/` | Telegram Bot API, SMTP, .ics generation | `reqwest`, `lettre` (MIT/Apache-2.0), `icalendar` (MIT/Apache-2.0) |
 | `ipc.rs` | All commands and events, typed once; tauri-specta generates `src/ipc.ts` | `tauri-specta` |
+| `mcp.rs`, `bin/scribe-mcp.rs` | The MCP server an AI assistant on this PC starts (`scribe-mcp.exe`, stdio): reads meetings, summaries and transcripts, adds and ticks tasks, against the same database; refuses until the user's switch is on | `serde_json`, `chrono` (MIT OR Apache-2.0) |
+| `assistants.rs` | Where the server program is, and adding it to Claude Desktop's settings file | — |
 
 ### Events (Rust → UI), batched where frequent
 - `recording:state {state, elapsed_ms}`
@@ -114,6 +116,7 @@ Copy by commit with LICENSE files; record commit SHAs in `docs/DECISIONS.md`.
 ## 6. Secrets, privacy, retention
 - Keys in `tauri-plugin-store` (plaintext) for v1; migrate to OS keychain in v1.1.
 - Local mode: the only outbound connections are LiveKit (if phones joined) and the token function. An LLM provider that is not on this PC (Anthropic, a remote OpenAI-compatible endpoint) is cloud mode, not local: it sends transcript text, needs its own confirmation and shows the cloud pill (PRD F12.2). The network test in TEST_PLAN enforces this.
+- An assistant reading meetings through the MCP server is cloud too, and has its own switch (Settings, Assistant; `settings.assistant_access`). Scribe makes no connection for it: the assistant's app starts `scribe-mcp.exe` and carries what it reads to its own provider.
 - Retention job on app start and daily: delete audio chunks past the setting; log to `consent_log` as `retention_delete`.
 - Logs: `tauri-plugin-log`, info level never includes transcript text, audio paths or keys.
 

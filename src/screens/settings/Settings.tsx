@@ -1,22 +1,26 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Sheet } from '@/components/Sheet'
 import { Button } from '@/components/ui/button'
-import type { ModelDownload, ModelInfo } from '@/ipc'
+import type { AssistantAccess, ModelDownload, ModelInfo } from '@/ipc'
 import type { SettingsTab } from '@/lib/app-state'
-import { useBackend } from '@/lib/backend'
+import { reasonOf, useBackend } from '@/lib/backend'
 import { logger } from '@/lib/logger'
 import { usePrefs } from '@/lib/prefs'
 import { setThemePreference, useTheme, type ThemePreference } from '@/lib/theme'
 import { cn } from '@/lib/utils'
+import { CopyButton } from '../end/CopyButton'
 
-// Settings, UI_SPEC §3.5, with the two tabs M2 needs, Audio and Speech, and
-// Appearance for the light/dark switch of §1. The other tabs (AI, Scribe,
-// Sending, Privacy, About) arrive with what they set.
+// Settings, UI_SPEC §3.5, with the two tabs M2 needs, Audio and Speech,
+// Assistant for letting Claude and the like read the meetings (the MCP
+// server, DECISIONS 2026-11-27), and Appearance for the light/dark switch of
+// §1. The other tabs (AI, Scribe, Sending, Privacy, About) arrive with what
+// they set.
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: 'audio', label: 'Audio' },
   { id: 'speech', label: 'Speech' },
+  { id: 'assistant', label: 'Assistant' },
   { id: 'appearance', label: 'Appearance' },
 ]
 
@@ -290,6 +294,181 @@ function Speech() {
   )
 }
 
+const ASK =
+  'Use Scribe. Read my last meeting with Sam. Prepare what I need to say to Sam next and what the KPI should be, then add the tasks.'
+
+/** A line to copy: a command, a path, a question. */
+function Copyable({ text, label }: { text: string; label: string }) {
+  return (
+    <div className="flex items-start gap-2">
+      <code
+        aria-label={label}
+        className="min-w-0 flex-1 rounded-md border bg-surface-2 px-2 py-1 font-mono text-meta break-all select-all"
+      >
+        {text}
+      </code>
+      <CopyButton text={text} />
+    </div>
+  )
+}
+
+function Assistant() {
+  const backend = useBackend()
+  const queryClient = useQueryClient()
+  const access = useQuery({
+    queryKey: ['assistant-access'],
+    queryFn: () => backend.assistantAccess(),
+    staleTime: 0,
+  })
+  const keep = (next: AssistantAccess) =>
+    queryClient.setQueryData(['assistant-access'], next)
+  const allow = useMutation({
+    mutationFn: (enabled: boolean) => backend.setAssistantAccess(enabled),
+    onSuccess: keep,
+    retry: false,
+  })
+  const add = useMutation({
+    mutationFn: () => backend.addToClaudeDesktop(),
+    onSuccess: keep,
+    retry: false,
+  })
+
+  if (access.isPending) {
+    return <p className="text-body text-text-muted">Looking…</p>
+  }
+  if (access.isError) {
+    return (
+      <p role="alert" className="text-body">
+        Scribe could not check its assistant settings.
+      </p>
+    )
+  }
+  const { enabled, server_path, claude_desktop } = access.data
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-body">
+        Ask an AI assistant you already use about your meetings: what to say to
+        someone next, what a number should be, which tasks to add. It runs in
+        the assistant&rsquo;s own app, on your subscription; Scribe hands it the
+        meetings it asks for and keeps the tasks it adds.
+      </p>
+
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={allow.isPending}
+          onChange={event => allow.mutate(event.target.checked)}
+          className="mt-0.5 size-3.5 accent-accent"
+        />
+        <span>
+          <span className="block text-body">
+            Let my assistant read my meetings and add tasks
+          </span>
+          <span className="block text-meta text-text-muted">
+            On, the summaries and transcripts it asks for leave this PC and go
+            to the company that runs the assistant. Off, Scribe refuses it and
+            nothing leaves.
+          </span>
+        </span>
+      </label>
+      {allow.isError && (
+        <p role="alert" className="text-secondary">
+          That could not be saved. Try again.
+        </p>
+      )}
+
+      {enabled && server_path === null && (
+        <p role="alert" className="text-body">
+          The program an assistant talks to (scribe-mcp.exe) is not beside
+          Scribe. Install Scribe again to put it back.
+        </p>
+      )}
+
+      {enabled && server_path !== null && (
+        <>
+          <section
+            aria-label="Claude Desktop"
+            className="flex flex-col gap-2 rounded-md border p-3"
+          >
+            <h3 className="text-body font-semibold">Claude Desktop</h3>
+            {claude_desktop === 'not_installed' ? (
+              <p className="text-secondary text-text-muted">
+                Claude Desktop was not found on this PC.
+              </p>
+            ) : claude_desktop === 'added' ? (
+              <p role="status" className="text-secondary">
+                Scribe is in Claude&rsquo;s settings. Quit Claude completely
+                (right-click its icon by the clock, Quit) and open it again;
+                Scribe is then among its tools.
+              </p>
+            ) : (
+              <div className="flex items-center gap-3">
+                <Button
+                  variant="outline"
+                  disabled={add.isPending}
+                  onClick={() => add.mutate()}
+                >
+                  Add Scribe to Claude
+                </Button>
+                <span className="text-meta text-text-muted">
+                  Adds one entry to Claude&rsquo;s settings file and changes
+                  nothing else in it.
+                </span>
+              </div>
+            )}
+            {add.isError && (
+              <p role="alert" className="text-secondary">
+                {reasonOf(add.error) === 'storage'
+                  ? 'Claude’s settings file could not be changed. It was left as it is.'
+                  : 'Scribe could not be added to Claude.'}
+              </p>
+            )}
+          </section>
+
+          <section
+            aria-label="Claude Code"
+            className="flex flex-col gap-2 rounded-md border p-3"
+          >
+            <h3 className="text-body font-semibold">Claude Code</h3>
+            <p className="text-secondary text-text-muted">
+              Run this once in a terminal.
+            </p>
+            <Copyable
+              label="Command for Claude Code"
+              text={`claude mcp add --scope user scribe -- "${server_path}"`}
+            />
+          </section>
+
+          <section
+            aria-label="Other assistants"
+            className="flex flex-col gap-2 rounded-md border p-3"
+          >
+            <h3 className="text-body font-semibold">Other assistants</h3>
+            <p className="text-secondary text-text-muted">
+              Codex, Cursor and others that can start an MCP server on this PC:
+              give them this program as the command, with no arguments. The
+              ChatGPT app cannot start a program here, so it cannot use Scribe
+              yet.
+            </p>
+            <Copyable label="The program to start" text={server_path} />
+          </section>
+
+          <section aria-label="Then ask" className="flex flex-col gap-2">
+            <h3 className="text-secondary font-semibold">Then ask, for one</h3>
+            <Copyable label="A question to try" text={ASK} />
+            <p className="text-meta text-text-muted">
+              Tasks the assistant adds show on Home under what is owed, and on
+              the meeting under &ldquo;Follow-up&rdquo;.
+            </p>
+          </section>
+        </>
+      )}
+    </div>
+  )
+}
+
 function Appearance() {
   const preference = useTheme(theme => theme.preference)
   const choose = (next: ThemePreference) => {
@@ -361,6 +540,8 @@ export function Settings({
           <Audio />
         ) : tab === 'speech' ? (
           <Speech />
+        ) : tab === 'assistant' ? (
+          <Assistant />
         ) : (
           <Appearance />
         )}

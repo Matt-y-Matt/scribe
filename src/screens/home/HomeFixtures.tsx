@@ -4,6 +4,7 @@ import { useApp, type Sheet } from '@/lib/app-state'
 import { BackendContext } from '@/lib/backend'
 import {
   fixtureBackend,
+  FIXTURE_ASSISTANT,
   FIXTURE_MODELS,
   type FixtureData,
 } from '@/lib/fixture-backend'
@@ -102,6 +103,15 @@ export const PreMeetingSheet = fixtureHome(
 export const SettingsAudio = fixtureHome(
   { meetings: FIXTURE_MEETINGS.slice(1) },
   { name: 'settings', tab: 'audio' }
+)
+
+/** The switch on, Claude Desktop found and not yet pointed at Scribe. */
+export const SettingsAssistant = fixtureHome(
+  {
+    meetings: FIXTURE_MEETINGS.slice(1),
+    assistant: { ...FIXTURE_ASSISTANT, enabled: true },
+  },
+  { name: 'settings', tab: 'assistant' }
 )
 
 export const SettingsAppearance = fixtureHome(
