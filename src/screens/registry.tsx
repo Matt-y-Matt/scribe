@@ -8,12 +8,14 @@ import {
   SettingsAppearance,
   SettingsAssistant,
   SettingsAudio,
+  SettingsResearch,
   SettingsSpeech,
 } from './home/HomeFixtures'
 import {
   Live,
   LiveGhost,
   LiveLastTime,
+  LiveResearch,
   LiveUnplanned,
   End,
   LiveZoomedOut,
@@ -36,6 +38,7 @@ export const SCREENS: Record<ScreenId, ComponentType> = {
   'live-unplanned': LiveUnplanned,
   'live-zoomed-out': LiveZoomedOut,
   'live-last-time': LiveLastTime,
+  'live-research': LiveResearch,
   paused: Paused,
   'nomic-error': NoMicError,
   'model-missing': ModelMissing,
@@ -44,6 +47,7 @@ export const SCREENS: Record<ScreenId, ComponentType> = {
   end: End,
   'settings-audio': SettingsAudio,
   'settings-speech': SettingsSpeech,
+  'settings-research': SettingsResearch,
   'settings-assistant': SettingsAssistant,
   'settings-appearance': SettingsAppearance,
 }

@@ -12,7 +12,8 @@ export type Route =
    */
   | { name: 'meeting'; meetingId: string; start?: boolean; atMs?: number }
 
-export type SettingsTab = 'audio' | 'speech' | 'assistant' | 'appearance'
+export type SettingsTab =
+  'audio' | 'speech' | 'research' | 'assistant' | 'appearance'
 
 /** A past meeting to start the next one from. */
 export interface MeetingLike {

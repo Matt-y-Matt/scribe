@@ -11,6 +11,7 @@ import { reasonOf, type Backend } from '@/lib/backend'
 import { cleanupEnded } from '@/lib/jobs'
 import { logger } from '@/lib/logger'
 import { currentPrefs } from '@/lib/prefs'
+import { createResearcher, researchByCard } from './research'
 import {
   createSessionStore,
   emptySession,
@@ -43,21 +44,31 @@ export async function openMeeting(
   meetingId: string,
   leave: () => void,
   autostart: boolean,
-  openSettings: (tab: 'audio' | 'speech') => void
+  openSettings: (tab: 'audio' | 'speech' | 'research') => void
 ): Promise<RunningMeeting> {
   const prefs = currentPrefs()
-  const [meeting, rows, segments, peaks, highlights, models, recording, open] =
-    await Promise.all([
-      backend.getMeeting(meetingId),
-      backend.mapLoad(meetingId),
-      backend.getSegments(meetingId),
-      backend.getPeaks(meetingId),
-      backend.listHighlights(meetingId),
-      backend.listModels(),
-      backend.recordingState(),
-      // Not worth failing to open a meeting over.
-      backend.openActions().catch(() => []),
-    ])
+  const [
+    meeting,
+    rows,
+    segments,
+    peaks,
+    highlights,
+    models,
+    recording,
+    open,
+    jobs,
+  ] = await Promise.all([
+    backend.getMeeting(meetingId),
+    backend.mapLoad(meetingId),
+    backend.getSegments(meetingId),
+    backend.getPeaks(meetingId),
+    backend.listHighlights(meetingId),
+    backend.listModels(),
+    backend.recordingState(),
+    // Not worth failing to open a meeting over.
+    backend.openActions().catch(() => []),
+    backend.listJobs(meetingId).catch(() => []),
+  ])
 
   const store = new MapStore({
     meeting: {
@@ -99,6 +110,7 @@ export async function openMeeting(
     highlights,
     cleanupModel: models.some(model => !model.live && model.installed),
     cleaned: meeting.cleaned,
+    research: researchByCard(jobs),
     // A meeting being held, not one being read: what is still owed from
     // the earlier meetings of the same name.
     lastTime:
@@ -112,6 +124,7 @@ export async function openMeeting(
         : [],
   })
   store.tick(session.getState().elapsedMs)
+  const researcher = createResearcher({ backend, store, session, meetingId })
 
   // The structurer builds the map from what is said, on the Ollama of this
   // PC. Its requests go through the core (backend.ollamaChat).
@@ -352,6 +365,15 @@ export async function openMeeting(
       quietly(backend.deleteHighlight(highlightId), 'highlight not removed')
     },
     openSettings,
+    research: (query, topicId) => {
+      // A card made now belongs at this moment of the meeting.
+      store.tick(session.getState().elapsedMs)
+      quietly(researcher.ask(query, topicId), 'research failed')
+    },
+    retryResearch: cardId =>
+      quietly(researcher.retry(cardId), 'research failed'),
+    readResearch: researcher.read,
+    openSource: researcher.openSource,
     setDone: (cardId, isDone) => {
       session.setState(state => ({
         lastTimeDone: isDone

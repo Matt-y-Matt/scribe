@@ -1,5 +1,5 @@
 import { useDraggable, useDroppable } from '@dnd-kit/core'
-import { Pencil } from 'lucide-react'
+import { Hourglass, Pencil, Search } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { Card } from '@/engine/model'
@@ -11,6 +11,7 @@ import { KindIcon } from './KindIcon'
 import { KIND_BLOCK } from './kinds'
 import { useLive } from './live-context'
 import { OwnerPicker } from './OwnerPicker'
+import { researchStatus, type Research } from './research'
 
 /** What a card or a topic tells the drag handler when something lands on it. */
 export type DropTarget =
@@ -91,7 +92,68 @@ export function CardFace({
 const UNCITED_MS = 8_000
 
 export function CardRow({ card }: { card: Card }) {
-  const { session, actions, editingId, setEditingId } = useLive()
+  const { session } = useLive()
+  // A card that stands for something being looked up on the web.
+  const research = useStore(session, state =>
+    card.kind === 'research' ? state.research[card.id] : undefined
+  )
+  return research ? (
+    <ResearchRow card={card} research={research} />
+  ) : (
+    <NoteRow card={card} />
+  )
+}
+
+/**
+ * A research card: the question, and how far the answer is. A click opens
+ * it in the Research rail, where the answer and its pages are; it has no
+ * moment of the recording to play.
+ */
+function ResearchRow({ card, research }: { card: Card; research: Research }) {
+  const { showResearch, researchOpenId } = useLive()
+  const open = researchOpenId === card.id
+  return (
+    <li
+      data-card-id={card.id}
+      data-kind={card.kind}
+      data-research={research.status}
+      className={cn(
+        'nodrag nopan fade-in relative rounded-md',
+        KIND_BLOCK[card.kind],
+        open && 'outline outline-1 -outline-offset-1 outline-research'
+      )}
+    >
+      <button
+        type="button"
+        aria-label={`Research: ${card.text}`}
+        className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left"
+        onClick={event => {
+          event.stopPropagation()
+          showResearch(card.id)
+        }}
+      >
+        <KindIcon kind={card.kind} className="mt-[3px]" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-body">{card.text}</span>
+          <span className="flex items-center gap-1.5 text-secondary text-text-muted">
+            {research.status === 'running' && (
+              <Hourglass size={10} aria-hidden className="shrink-0" />
+            )}
+            {researchStatus(research)}
+            {research.unread && (
+              <span className="rounded-md bg-research px-1 text-meta font-semibold text-surface">
+                new
+              </span>
+            )}
+          </span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
+function NoteRow({ card }: { card: Card }) {
+  const { session, actions, editingId, setEditingId, notify } = useLive()
   const editing = editingId === card.id
   // The span the card was made from: its first cited segment to its last.
   const endMs = useStore(session, state => {
@@ -185,6 +247,19 @@ export function CardRow({ card }: { card: Card }) {
         <span className="font-mono text-meta text-text-muted">
           {clock(card.created_t_ms)}
         </span>
+        <button
+          type="button"
+          aria-label="Research this"
+          className="flex size-5 items-center justify-center rounded-md text-text-muted hover:bg-surface-2"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation()
+            actions.research(card.text, card.topic_id)
+            notify('Looking it up. The answer comes under Research.')
+          }}
+        >
+          <Search size={11} aria-hidden />
+        </button>
         <button
           type="button"
           aria-label="Edit card"

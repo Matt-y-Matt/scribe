@@ -222,6 +222,36 @@ Matt asked for a place to take a meeting and ask AI about it ("for kang meeting,
 - **Checked:** a scripted MCP client (Node, over the real stdin and stdout of the built `scribe-mcp.exe`) ran against a copy of this PC's database: handshake, the seven tools listed, a refusal with the switch off, 8 meetings listed in 8 ms, a 30-minute transcript read as 317 paragraphs in 15 ms, a search, two tasks added, one ticked, and the rows in SQLite as the app expects them. The Settings tab was looked at under `vite dev`.
 - **Not checked:** Claude Desktop itself has not been pointed at it. "Add Scribe to Claude" was not pressed on this PC, since it changes Claude's settings and that is Matt's to do. ChatGPT's app cannot start a local program, so it cannot use this; that would need the server reachable over HTTPS, which was not built.
 
+## Research in the middle of a meeting, and what the boards look like (2026-12-16)
+
+Matt asked where the project stands, for work on how the board keeps track of a meeting, and for research he can set off mid-meeting and come back to.
+
+**Built: research, typed.**
+
+- **Asking:** the box under RESEARCH in the rail, Ctrl+K ("research …" or "check …" puts the web row first; otherwise it is the last row), or the magnifier that shows when the mouse is over a card. The card goes on the map at once, under the topic the talk is on; the meeting is not interrupted.
+- **Answer:** in the rail's Research section, newest first, with a "new" mark until it is opened: the answer, the numbered pages it came from (they open in the browser), Show on map, Ask again, Remove. The card on the map shows "looking it up…", "answer ready" and the same mark; clicking it opens the answer in the rail.
+- **Settings → Research:** what leaves the PC, where to make the key, Save, Try a search, Remove.
+- **Kept:** in `jobs`, so a meeting opened again still has its research.
+- **Screens:** `live-research`, `settings-research`.
+
+**Not verified.**
+
+- No search has been made against Ollama's service: there is no key on this PC, and making one is Matt's to do. `research.rs` is tested against replies shaped as Ollama's documentation shows them, not against the real thing. Whether a free account's allowance is enough is unknown.
+- The 4B model's answers from real extracts have not been read by anyone. The prompt has only run in tests with a fake model.
+- None of this has run inside the Tauri window; it ran in vitest and under `vite dev` with made-up pages.
+- `pnpm screenshot` exits 1 on `end.light` and `end.dark` ("the summary could not be written"): the end fixture's fake core has no model and `src/lib/jobs.ts` logs that as an error. This was so before this work (31e340d); every image is still written.
+
+**Not built.** Asking by voice. Research on the end screen, in the written summary, in the download and through the MCP server. A suggestion from the note-taker that something should be checked.
+
+**What the real boards show** (counts only, nine meetings in Matt's database):
+
+- **Too many topics when there is no agenda.** A 16-minute meeting: 13 topics for 46 cards, one topic with 21 and seven with one or two. A 19-minute meeting: 16 topics. A three-hour meeting: 20 topics, eight of them with one card.
+- **No decisions.** The last three meetings have 44, 45 and 71 notes and not one decision card.
+- **Actions without owners.** One to three actions a meeting; in two of the last three, none had an owner.
+- **Nothing says what is open.** A question nobody answered and a thing that is blocking are plain notes; nothing shows where the meeting is now or what was left hanging.
+
+Proposals, none built: see the report to Matt of this date. The 4B's filing is fragile to prompt wording (above, "After the first real call"), so each of these needs the golden test and the real recordings before it ships.
+
 ## After M2 — the screens around a meeting (2026-11-19)
 
 Matt asked to keep building before his real 60-minute meeting (planned for 2026-11-20), on parts that do not lean on capture. The M2 gate is still open; see "The gate test, for Matt" below. Nothing in capture, echo handling, the cutter or speech-to-text was touched. The one change in the Rust core is two commands that read and save a meeting's summary. Proposals for what to build next, for Matt to pick from, are in `docs/PROPOSALS.md`.

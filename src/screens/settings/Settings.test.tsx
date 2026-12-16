@@ -16,7 +16,7 @@ import { Settings } from './Settings'
 afterEach(() => usePrefs.setState(DEFAULT_PREFS))
 
 function show(
-  tab: 'audio' | 'speech' | 'assistant' | 'appearance',
+  tab: 'audio' | 'speech' | 'research' | 'assistant' | 'appearance',
   data: Partial<FixtureData> = {},
   patch: Partial<Backend> = {}
 ) {
@@ -97,6 +97,71 @@ describe('Settings, Appearance', () => {
     useTheme.setState({ preference: 'light' })
     show('appearance')
     expect(screen.getByRole('radio', { name: /^Light/ })).toBeChecked()
+  })
+})
+
+describe('Settings, Research', () => {
+  it('says what leaves the PC and where a key comes from', async () => {
+    show('research')
+    expect(
+      await screen.findByRole('region', { name: 'What leaves this PC' })
+    ).toHaveTextContent(
+      'The question, as you typed it or as the card reads, and only when you ask.'
+    )
+    expect(screen.getByLabelText('Where to make a key')).toHaveTextContent(
+      'https://ollama.com/settings/keys'
+    )
+    expect(screen.getByRole('button', { name: 'Save key' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Try a search' })).toBeNull()
+  })
+
+  it('saves a pasted key, never shows it again, and can remove it', async () => {
+    const setSearchKey = vi.fn(async (key: string | null) => ({
+      has_key: key !== null,
+    }))
+    show('research', {}, { setSearchKey })
+    const box = await screen.findByPlaceholderText('Paste the key')
+    expect(box).toHaveAttribute('type', 'password')
+    fireEvent.change(box, { target: { value: '  abc.def  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
+
+    expect(await screen.findByText('A key is saved on this PC.')).toBeVisible()
+    expect(setSearchKey).toHaveBeenCalledWith('abc.def')
+    expect(screen.queryByPlaceholderText('Paste the key')).toBeNull()
+    expect(document.body).not.toHaveTextContent('abc.def')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+    expect(await screen.findByPlaceholderText('Paste the key')).toHaveValue('')
+    expect(setSearchKey).toHaveBeenLastCalledWith(null)
+  })
+
+  it('tries a search with words that are not the user’s', async () => {
+    const webSearch = vi.fn(async () => [
+      { title: 'A', url: 'https://a.example', content: 'a' },
+      { title: 'B', url: 'https://b.example', content: 'b' },
+    ])
+    show('research', { searchKey: true }, { webSearch })
+    fireEvent.click(await screen.findByRole('button', { name: 'Try a search' }))
+    expect(await screen.findByText(/It works/)).toHaveTextContent(
+      'came back with 2 pages'
+    )
+    expect(webSearch).toHaveBeenCalledWith('what day is it today')
+  })
+
+  it('says why a search did not work', async () => {
+    show(
+      'research',
+      { searchKey: true },
+      {
+        webSearch: async () => {
+          throw new BackendError({ kind: 'search_refused' })
+        },
+      }
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Try a search' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Ollama refused the key. Copy it again from ollama.com/settings/keys.'
+    )
   })
 })
 

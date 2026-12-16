@@ -49,6 +49,7 @@ export function LiveHarness({
   const state = useMapState(store)
   const [chosen, setActiveTopicId] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [researchOpenId, setResearchOpenId] = useState<string | null>(null)
   const [ownSession] = useState(() =>
     createSessionStore(emptySession(state.meeting.id, state.meeting.title))
   )
@@ -69,6 +70,11 @@ export function LiveHarness({
     saidOnMs: saidOnMs ?? HARNESS_DAY,
     nowMs: nowMs ?? saidOnMs ?? HARNESS_DAY,
     openPalette: () => undefined,
+    researchOpenId,
+    showResearch: cardId => {
+      setResearchOpenId(cardId)
+      if (cardId) actions?.readResearch?.(cardId)
+    },
   }
   return (
     <LiveContext value={live}>

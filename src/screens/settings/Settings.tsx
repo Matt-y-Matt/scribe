@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import { CopyButton } from '../end/CopyButton'
 
 // Settings, UI_SPEC §3.5, with the two tabs M2 needs, Audio and Speech,
-// Assistant for letting Claude and the like read the meetings (the MCP
+// Research for the web search key (PRD F7, DECISIONS 2026-12-16), Assistant for letting Claude and the like read the meetings (the MCP
 // server, DECISIONS 2026-11-27), and Appearance for the light/dark switch of
 // §1. The other tabs (AI, Scribe, Sending, Privacy, About) arrive with what
 // they set.
@@ -20,6 +20,7 @@ import { CopyButton } from '../end/CopyButton'
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: 'audio', label: 'Audio' },
   { id: 'speech', label: 'Speech' },
+  { id: 'research', label: 'Research' },
   { id: 'assistant', label: 'Assistant' },
   { id: 'appearance', label: 'Appearance' },
 ]
@@ -469,6 +470,163 @@ function Assistant() {
   )
 }
 
+const SEARCH_FAILED: Record<string, string> = {
+  no_search_key: 'No key is saved.',
+  search_refused:
+    'Ollama refused the key. Copy it again from ollama.com/settings/keys.',
+  search_limit:
+    'Ollama says this key has used up its searches for now. Try again later.',
+  search_offline: 'Ollama could not be reached. Check the internet connection.',
+}
+
+/** The words the test search sends: nothing of the user's. */
+const TEST_QUERY = 'what day is it today'
+
+function Research() {
+  const backend = useBackend()
+  const queryClient = useQueryClient()
+  const [typed, setTyped] = useState('')
+  const settings = useQuery({
+    queryKey: ['research-settings'],
+    queryFn: () => backend.researchSettings(),
+    staleTime: 0,
+  })
+  const test = useMutation({
+    mutationFn: () => backend.webSearch(TEST_QUERY),
+    retry: false,
+  })
+  const save = useMutation({
+    mutationFn: (key: string | null) => backend.setSearchKey(key),
+    onSuccess: next => {
+      queryClient.setQueryData(['research-settings'], next)
+      setTyped('')
+      test.reset()
+    },
+    retry: false,
+  })
+
+  if (settings.isPending) {
+    return <p className="text-body text-text-muted">Looking…</p>
+  }
+  if (settings.isError) {
+    return (
+      <p role="alert" className="text-body">
+        Scribe could not check its research settings.
+      </p>
+    )
+  }
+  const { has_key } = settings.data
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-body">
+        Have something checked without stopping the meeting. Type the question
+        under Research on the meeting screen, or press the magnifier on a card.
+        A card marks where it came up, the meeting carries on, and the answer
+        arrives beside the transcript with the pages it came from.
+      </p>
+
+      <section
+        aria-label="What leaves this PC"
+        className="flex flex-col gap-1 rounded-md border p-3"
+      >
+        <h3 className="text-body font-semibold">What leaves this PC</h3>
+        <p className="text-secondary text-text-muted">
+          The question, as you typed it or as the card reads, and only when you
+          ask. It goes to Ollama&rsquo;s web search. The pages it finds come
+          back here and the model on this PC writes the answer. No transcript
+          and no audio is sent.
+        </p>
+      </section>
+
+      <section
+        aria-label="Web search key"
+        className="flex flex-col gap-2 rounded-md border p-3"
+      >
+        <h3 className="text-body font-semibold">Web search key</h3>
+        {has_key ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="status" className="min-w-0 flex-1 text-secondary">
+              A key is saved on this PC.
+            </p>
+            <Button
+              variant="outline"
+              disabled={test.isPending}
+              onClick={() => test.mutate()}
+            >
+              {test.isPending ? 'Searching…' : 'Try a search'}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={save.isPending}
+              onClick={() => save.mutate(null)}
+            >
+              Remove key
+            </Button>
+          </div>
+        ) : (
+          <>
+            <p className="text-secondary text-text-muted">
+              Sign in at ollama.com, open Settings, then Keys, and make a key.
+              Ollama says a free account includes searches; it does not publish
+              how many.
+            </p>
+            <Copyable
+              label="Where to make a key"
+              text="https://ollama.com/settings/keys"
+            />
+            <form
+              className="flex items-center gap-2"
+              onSubmit={event => {
+                event.preventDefault()
+                if (typed.trim() !== '') save.mutate(typed.trim())
+              }}
+            >
+              <input
+                type="password"
+                aria-label="Web search key"
+                placeholder="Paste the key"
+                autoComplete="off"
+                spellCheck={false}
+                value={typed}
+                onChange={event => setTyped(event.target.value)}
+                className="h-8 min-w-0 flex-1 rounded-md border bg-surface px-2 font-mono text-secondary"
+              />
+              <Button
+                type="submit"
+                disabled={typed.trim() === '' || save.isPending}
+              >
+                Save key
+              </Button>
+            </form>
+          </>
+        )}
+        {save.isError && (
+          <p role="alert" className="text-secondary">
+            That could not be saved. Try again.
+          </p>
+        )}
+        {has_key && test.isSuccess && (
+          <p role="status" className="text-secondary">
+            It works: the search for &ldquo;{TEST_QUERY}&rdquo; came back with{' '}
+            {test.data.length} {test.data.length === 1 ? 'page' : 'pages'}.
+          </p>
+        )}
+        {has_key && test.isError && (
+          <p role="alert" className="text-secondary">
+            {SEARCH_FAILED[reasonOf(test.error) ?? ''] ??
+              'The search failed. Try again in a moment.'}
+          </p>
+        )}
+        <p className="text-meta text-text-muted">
+          The key is kept in Scribe&rsquo;s database on this PC and is sent to
+          Ollama with each search, nowhere else.
+        </p>
+      </section>
+    </div>
+  )
+}
+
 function Appearance() {
   const preference = useTheme(theme => theme.preference)
   const choose = (next: ThemePreference) => {
@@ -540,6 +698,8 @@ export function Settings({
           <Audio />
         ) : tab === 'speech' ? (
           <Speech />
+        ) : tab === 'research' ? (
+          <Research />
         ) : tab === 'assistant' ? (
           <Assistant />
         ) : (

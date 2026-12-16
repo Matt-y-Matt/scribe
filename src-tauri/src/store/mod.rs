@@ -69,6 +69,27 @@ text_enum!(
 text_enum!(SuggestionKind { Move => "move", Merge => "merge", Pin => "pin" });
 text_enum!(SuggestionStatus { Open => "open", Accepted => "accepted", Dismissed => "dismissed" });
 text_enum!(MapEntity { Topic => "topic", Card => "card", Suggestion => "suggestion" });
+text_enum!(
+    /// How far a background job is.
+    JobStatus { Running => "running", Done => "done", Failed => "failed" }
+);
+
+/// A background job of a meeting: so far, something the host asked to have
+/// looked up on the web (`kind` is `research`). `result_json` is the
+/// webview's to write and read (`src/lib/research.ts`): the answer, the
+/// pages it came from, whether it has been read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct JobRow {
+    pub id: String,
+    pub meeting_id: String,
+    pub kind: String,
+    /// The question, as it was asked.
+    pub query: String,
+    pub status: JobStatus,
+    pub result_json: Option<String>,
+    /// The research card on the map that stands for this job.
+    pub card_id: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct NewMeeting {
@@ -235,6 +256,18 @@ fn opt_ms(row: &SqliteRow, column: &str) -> Result<Option<u32>> {
     Ok(row
         .try_get::<Option<i64>, _>(column)?
         .map(|value| value.max(0) as u32))
+}
+
+fn job_from(row: &SqliteRow) -> Result<JobRow> {
+    Ok(JobRow {
+        id: row.try_get("id")?,
+        meeting_id: row.try_get("meeting_id")?,
+        kind: row.try_get("kind")?,
+        query: row.try_get("query")?,
+        status: JobStatus::parse(row.try_get("status")?)?,
+        result_json: row.try_get("result_json")?,
+        card_id: row.try_get("card_id")?,
+    })
 }
 
 fn card_from(row: &SqliteRow) -> Result<CardRow> {
@@ -971,6 +1004,47 @@ impl Store {
         Ok(())
     }
 
+    // ---- jobs -----------------------------------------------------------
+
+    /// Saves a job as it now stands: new, or further along.
+    pub async fn save_job(&self, job: &JobRow) -> Result<()> {
+        sqlx::query(
+            "INSERT OR REPLACE INTO jobs (id, meeting_id, kind, query, status, result_json, card_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&job.id)
+        .bind(&job.meeting_id)
+        .bind(&job.kind)
+        .bind(&job.query)
+        .bind(job.status.as_str())
+        .bind(&job.result_json)
+        .bind(&job.card_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// A meeting's jobs, oldest first (ids are ULIDs).
+    pub async fn jobs(&self, meeting_id: &str) -> Result<Vec<JobRow>> {
+        sqlx::query("SELECT * FROM jobs WHERE meeting_id = ? ORDER BY id")
+            .bind(meeting_id)
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(job_from)
+            .collect()
+    }
+
+    pub async fn job(&self, id: &str) -> Result<Option<JobRow>> {
+        sqlx::query("SELECT * FROM jobs WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .as_ref()
+            .map(job_from)
+            .transpose()
+    }
+
     // ---- highlights -----------------------------------------------------
 
     pub async fn save_highlight(&self, highlight: &Highlight) -> Result<()> {
@@ -1075,6 +1149,48 @@ mod tests {
             done_at_ms: None,
             order_key: 1.5,
         }
+    }
+
+    #[tokio::test]
+    async fn a_job_is_saved_moved_along_and_goes_with_its_meeting() {
+        let store = Store::in_memory().await.unwrap();
+        store
+            .create_meeting("m_1", &new_meeting("Weekly"))
+            .await
+            .unwrap();
+        let mut job = JobRow {
+            id: "j_2".into(),
+            meeting_id: "m_1".into(),
+            kind: "research".into(),
+            query: "Does a fund manager need a licence?".into(),
+            status: JobStatus::Running,
+            result_json: None,
+            card_id: Some("c_9".into()),
+        };
+        store.save_job(&job).await.unwrap();
+        store
+            .save_job(&JobRow {
+                id: "j_1".into(),
+                ..job.clone()
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.job("j_2").await.unwrap(), Some(job.clone()));
+
+        job.status = JobStatus::Done;
+        job.result_json = Some(r#"{"answer":"Yes [1]."}"#.into());
+        store.save_job(&job).await.unwrap();
+        let jobs = store.jobs("m_1").await.unwrap();
+        // Oldest first, and the second save replaced the first.
+        assert_eq!(
+            jobs.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["j_1", "j_2"]
+        );
+        assert_eq!(jobs[1], job);
+
+        assert!(store.delete_meeting("m_1").await.unwrap());
+        assert!(store.jobs("m_1").await.unwrap().is_empty());
+        assert_eq!(store.job("j_2").await.unwrap(), None);
     }
 
     #[tokio::test]

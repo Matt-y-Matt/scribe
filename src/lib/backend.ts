@@ -12,6 +12,7 @@ import {
   type Devices,
   type Highlight,
   type ImportProgress,
+  type JobRow,
   type MapPatch,
   type MapRows,
   type MeetingInfo,
@@ -22,10 +23,12 @@ import {
   type PlaybackState,
   type RecordingState,
   type Recovered,
+  type ResearchSettings,
   type SegmentFinal,
   type StartOptions,
   type Summary,
   type TranscriptCleanup,
+  type WebResult,
 } from '@/ipc'
 
 // Everything the screens ask of the Rust core, behind one interface. The app
@@ -127,6 +130,21 @@ export interface Backend {
   mapSave(patch: MapPatch): Promise<void>
   /** One chat request to the Ollama on this PC; both sides are its JSON. */
   ollamaChat(body: string): Promise<string>
+
+  /** Whether a question can be looked up on the web from this PC. */
+  researchSettings(): Promise<ResearchSettings>
+  /** Saves the web search key, or forgets it with null. */
+  setSearchKey(key: string | null): Promise<ResearchSettings>
+  /**
+   * Looks a question up on the web. `query` leaves this PC; nothing else
+   * does. Rejects with `no_search_key`, `search_refused`, `search_limit`,
+   * `search_offline` or `search`.
+   */
+  webSearch(query: string): Promise<WebResult[]>
+  saveJob(job: JobRow): Promise<void>
+  listJobs(meetingId: string): Promise<JobRow[]>
+  /** Opens a saved research job's source in the PC's browser. */
+  openSource(jobId: string, index: number): Promise<void>
 
   getPeaks(meetingId: string): Promise<number[]>
   onPeaks(listener: (peaks: AudioPeaks) => void): Unlisten
@@ -258,6 +276,12 @@ export const tauriBackend: Backend = {
   mapLoad: meetingId => ok(commands.mapLoad(meetingId)),
   mapSave: patch => done(commands.mapSave(patch)),
   ollamaChat: body => ok(commands.ollamaChat(body)),
+  researchSettings: () => ok(commands.researchSettings()),
+  setSearchKey: key => ok(commands.setSearchKey(key)),
+  webSearch: query => ok(commands.webSearch(query)),
+  saveJob: job => done(commands.saveJob(job)),
+  listJobs: meetingId => ok(commands.listJobs(meetingId)),
+  openSource: (jobId, index) => done(commands.openSource(jobId, index)),
 
   getPeaks: meetingId => ok(commands.getPeaks(meetingId)),
   onPeaks: listener => listen(events.audioPeaks, listener),

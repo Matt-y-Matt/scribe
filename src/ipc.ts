@@ -380,6 +380,65 @@ async ollamaChat(body: string) : Promise<Result<string, AppError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async researchSettings() : Promise<Result<ResearchSettings, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("research_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves the web search key, or forgets it with `None`.
+ */
+async setSearchKey(key: string | null) : Promise<Result<ResearchSettings, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_search_key", { key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Looks a question up on the web: the one thing that leaves this PC is
+ * `query`, on a person's word (CLAUDE.md rule 4). Returns the pages found,
+ * which may be none.
+ */
+async webSearch(query: string) : Promise<Result<WebResult[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("web_search", { query }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveJob(job: JobRow) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_job", { job }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listJobs(meetingId: string) : Promise<Result<JobRow[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_jobs", { meetingId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens one of a research job's sources in the PC's browser.
+ */
+async openSource(jobId: string, index: number) : Promise<Result<null, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_source", { jobId, index }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Meetings that were being recorded when the app last died.
  */
@@ -435,7 +494,7 @@ transcriptCleanup: "transcript:cleanup"
 /**
  * Why a command failed, in a form the UI can act on.
  */
-export type AppError = { kind: "no_microphone" } | { kind: "capture"; detail: string } | { kind: "busy" } | { kind: "not_recording" } | { kind: "not_found" } | { kind: "already_recorded" } | { kind: "storage"; detail: string } | { kind: "local_ai"; detail: string } | { kind: "model_missing" }
+export type AppError = { kind: "no_microphone" } | { kind: "capture"; detail: string } | { kind: "busy" } | { kind: "not_recording" } | { kind: "not_found" } | { kind: "already_recorded" } | { kind: "storage"; detail: string } | { kind: "local_ai"; detail: string } | { kind: "model_missing" } | { kind: "no_search_key" } | { kind: "search_refused" } | { kind: "search_limit" } | { kind: "search_offline"; detail: string } | { kind: "search"; detail: string }
 /**
  * Name and version of the running app.
  */
@@ -532,6 +591,25 @@ export type ImportStage =
  * Finding and transcribing what was said.
  */
 "transcribing"
+/**
+ * A background job of a meeting: so far, something the host asked to have
+ * looked up on the web (`kind` is `research`). `result_json` is the
+ * webview's to write and read (`src/lib/research.ts`): the answer, the
+ * pages it came from, whether it has been read.
+ */
+export type JobRow = { id: string; meeting_id: string; kind: string; 
+/**
+ * The question, as it was asked.
+ */
+query: string; status: JobStatus; result_json: string | null; 
+/**
+ * The research card on the map that stands for this job.
+ */
+card_id: string | null }
+/**
+ * How far a background job is.
+ */
+export type JobStatus = "running" | "done" | "failed"
 export type MapEntity = "topic" | "card" | "suggestion"
 /**
  * One commit of the map engine: the rows as they are now, and the rows that
@@ -630,6 +708,14 @@ duration_ms: number;
  */
 segments_added: number }
 /**
+ * Whether a question can be looked up on the web from this PC.
+ */
+export type ResearchSettings = { 
+/**
+ * A search key is saved. The key itself never comes back to the webview.
+ */
+has_key: boolean }
+/**
  * `segment:final` — one finished utterance of the meeting transcript.
  * 
  * Times are milliseconds from the start of the meeting. `source` is
@@ -674,6 +760,10 @@ export type TopicStatus = "active" | "pinned" | "done"
  * meeting's transcript: lines heard again so far, of how many.
  */
 export type TranscriptCleanup = { meeting_id: string; done: number; total: number }
+/**
+ * One page the search found: its title, its address and an extract.
+ */
+export type WebResult = { title: string; url: string; content: string }
 
 /** tauri-specta globals **/
 

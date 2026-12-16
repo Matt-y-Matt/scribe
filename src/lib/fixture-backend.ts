@@ -2,6 +2,7 @@ import type {
   AssistantAccess,
   Devices,
   Highlight,
+  JobRow,
   MapRows,
   MeetingInfo,
   ModelDownload,
@@ -67,6 +68,10 @@ export interface FixtureData {
   /** A download in progress, replayed to every listener. */
   download: ModelDownload | null
   assistant: AssistantAccess
+  /** A web search key is saved. */
+  searchKey: boolean
+  /** A meeting's saved jobs, by meeting id. */
+  jobs: Record<string, JobRow[]>
 }
 
 export const FIXTURE_ASSISTANT: AssistantAccess = {
@@ -95,6 +100,8 @@ export function fixtureBackend(overrides: Partial<FixtureData> = {}): Backend {
     summaries: {},
     download: null,
     assistant: FIXTURE_ASSISTANT,
+    searchKey: false,
+    jobs: {},
     ...overrides,
   }
   let recording = IDLE
@@ -306,6 +313,23 @@ export function fixtureBackend(overrides: Partial<FixtureData> = {}): Backend {
     ollamaChat: async () => {
       throw new BackendError({ kind: 'local_ai', detail: 'no core' })
     },
+    researchSettings: async () => ({ has_key: data.searchKey }),
+    setSearchKey: async key => {
+      data.searchKey = (key ?? '').trim() !== ''
+      return { has_key: data.searchKey }
+    },
+    webSearch: async () => {
+      if (!data.searchKey) throw new BackendError({ kind: 'no_search_key' })
+      return []
+    },
+    saveJob: async job => {
+      const others = (data.jobs[job.meeting_id] ?? []).filter(
+        row => row.id !== job.id
+      )
+      data.jobs[job.meeting_id] = [...others, job]
+    },
+    listJobs: async meetingId => data.jobs[meetingId] ?? [],
+    openSource: async () => undefined,
 
     getPeaks: async () => [],
     onPeaks: () => nothing,

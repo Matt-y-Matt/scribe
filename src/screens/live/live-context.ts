@@ -31,6 +31,10 @@ export interface LiveContextValue {
   focusTopic: (topicId: string) => void
   /** Opens the search over the map (Ctrl+K). */
   openPalette: () => void
+  /** The research open in the rail, by its card's id. One at a time. */
+  researchOpenId: string | null
+  /** Opens a piece of research in the rail and marks it read; null closes. */
+  showResearch: (cardId: string | null) => void
   /** The day of the meeting: what "Friday" on a card is counted from. */
   saidOnMs: number
   /** The moment "late" is judged against. */

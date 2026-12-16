@@ -13,6 +13,7 @@ export const SCREEN_IDS = [
   'live-unplanned',
   'live-zoomed-out',
   'live-last-time',
+  'live-research',
   'paused',
   'nomic-error',
   'model-missing',
@@ -21,6 +22,7 @@ export const SCREEN_IDS = [
   'end',
   'settings-audio',
   'settings-speech',
+  'settings-research',
   'settings-assistant',
   'settings-appearance',
 ] as const

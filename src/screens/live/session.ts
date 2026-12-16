@@ -1,5 +1,6 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { Highlight, OpenAction, RecState, SegmentFinal } from '@/ipc'
+import type { Research } from './research'
 
 // What the live screen knows about the meeting besides its map: whether it
 // is being recorded, the transcript, the levels, the waveform, playback.
@@ -61,6 +62,11 @@ export interface SessionState {
   cleaned: boolean
   /** The transcript is being cleaned up: lines heard again so far. */
   cleaning: { done: number; of: number } | null
+  /**
+   * What the host asked to have looked up on the web, by the research card
+   * that marks where: out, back, or failed (research.ts).
+   */
+  research: Readonly<Record<string, Research>>
 }
 
 export interface SessionActions {
@@ -78,7 +84,19 @@ export interface SessionActions {
   stopPlayback(): void
   addHighlight(t0Ms: number, t1Ms: number, label: string): void
   removeHighlight(highlightId: string): void
-  openSettings(tab: 'audio' | 'speech'): void
+  openSettings(tab: 'audio' | 'speech' | 'research'): void
+  /**
+   * Looks a question up on the web while the meeting goes on. The question
+   * leaves this PC; nothing else does. The research card goes under
+   * `topicId`, or where the talk is.
+   */
+  research(query: string, topicId?: string | null): void
+  /** Asks again what failed or found nothing. */
+  retryResearch(cardId: string): void
+  /** The host has looked at an answer: its "new" mark goes. */
+  readResearch(cardId: string): void
+  /** Opens one of an answer's sources in the PC's browser. */
+  openSource(cardId: string, index: number): void
   /** Marks an action from an earlier meeting done, or open again. */
   setDone(cardId: string, done: boolean): void
   /** To the end screen: confirm who owes what, write the summary. */
@@ -129,6 +147,7 @@ export const emptySession = (
   cleanupModel: false,
   cleaned: false,
   cleaning: null,
+  research: {},
 })
 
 export function createSessionStore(initial: SessionState): SessionStore {
@@ -175,6 +194,10 @@ export const idleActions: SessionActions = {
   addHighlight: noop,
   removeHighlight: noop,
   openSettings: noop,
+  research: noop,
+  retryResearch: noop,
+  readResearch: noop,
+  openSource: noop,
   setDone: noop,
   wrapUp: noop,
   showMap: noop,

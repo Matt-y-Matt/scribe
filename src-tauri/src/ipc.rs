@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::assistants::{self, ClaudeDesktop};
 use crate::audio::playback::PlaybackState;
 use crate::audio::SourceKind;
+use crate::research::{self, SearchError, WebResult};
 use crate::session::cleanup::{self, Cleaned};
 use crate::session::import::{self, ImportStage};
 use crate::session::recovery::{self, Recovered};
@@ -24,7 +25,9 @@ use crate::session::{
     SessionError, StartOptions,
 };
 use crate::state::AppState;
-use crate::store::{Highlight, MapPatch, MapRows, MeetingInfo, NewMeeting, OpenAction, Summary};
+use crate::store::{
+    Highlight, JobRow, MapPatch, MapRows, MeetingInfo, NewMeeting, OpenAction, Summary,
+};
 use crate::stt::models::{self, Downloader};
 use crate::stt::{default_threads, LocalSherpa, Transcriber};
 use std::sync::Arc;
@@ -124,6 +127,28 @@ pub enum AppError {
     LocalAi(String),
     #[error("the speech model is not installed")]
     ModelMissing,
+    #[error("no web search key is set")]
+    NoSearchKey,
+    #[error("the web search refused the key")]
+    SearchRefused,
+    #[error("the web search's limit was reached")]
+    SearchLimit,
+    #[error("the web search could not be reached: {0}")]
+    SearchOffline(String),
+    #[error("the web search failed: {0}")]
+    Search(String),
+}
+
+impl From<SearchError> for AppError {
+    fn from(error: SearchError) -> Self {
+        match error {
+            SearchError::NoKey => AppError::NoSearchKey,
+            SearchError::Refused => AppError::SearchRefused,
+            SearchError::Limit => AppError::SearchLimit,
+            SearchError::Offline(detail) => AppError::SearchOffline(detail),
+            SearchError::Failed(detail) => AppError::Search(detail),
+        }
+    }
 }
 
 impl From<SessionError> for AppError {
@@ -908,6 +933,111 @@ pub async fn ollama_chat(state: State<'_, AppState>, body: String) -> CommandRes
     Ok(text)
 }
 
+// ---- research ---------------------------------------------------------------
+
+/// Whether a question can be looked up on the web from this PC.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct ResearchSettings {
+    /// A search key is saved. The key itself never comes back to the webview.
+    pub has_key: bool,
+}
+
+async fn research_settings_now(state: &AppState) -> ResearchSettings {
+    ResearchSettings {
+        has_key: research::key(&state.store).await.is_some(),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn research_settings(state: State<'_, AppState>) -> CommandResult<ResearchSettings> {
+    Ok(research_settings_now(&state).await)
+}
+
+/// Saves the web search key, or forgets it with `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_search_key(
+    state: State<'_, AppState>,
+    key: Option<String>,
+) -> CommandResult<ResearchSettings> {
+    research::set_key(&state.store, key.as_deref()).await?;
+    Ok(research_settings_now(&state).await)
+}
+
+/// Looks a question up on the web: the one thing that leaves this PC is
+/// `query`, on a person's word (CLAUDE.md rule 4). Returns the pages found,
+/// which may be none.
+#[tauri::command]
+#[specta::specta]
+pub async fn web_search(
+    state: State<'_, AppState>,
+    query: String,
+) -> CommandResult<Vec<WebResult>> {
+    let key = research::key(&state.store)
+        .await
+        .ok_or(AppError::NoSearchKey)?;
+    let pages = research::search(&state.http, &key, &query).await?;
+    // How it went, never what was asked (rule 6).
+    log::info!("web search: {} pages", pages.len());
+    Ok(pages)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_job(state: State<'_, AppState>, job: JobRow) -> CommandResult<()> {
+    Ok(state.store.save_job(&job).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_jobs(
+    state: State<'_, AppState>,
+    meeting_id: String,
+) -> CommandResult<Vec<JobRow>> {
+    Ok(state.store.jobs(&meeting_id).await?)
+}
+
+/// The address of a job's `index`th source, when it is a web address. Read
+/// from the saved job, so the webview cannot have the core open anything it
+/// likes.
+fn source_url(job: &JobRow, index: usize) -> Option<String> {
+    let result: serde_json::Value = serde_json::from_str(job.result_json.as_deref()?).ok()?;
+    let url = result.get("sources")?.get(index)?.get("url")?.as_str()?;
+    let parsed = reqwest::Url::parse(url).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.has_host()).then(|| parsed.to_string())
+}
+
+/// Opens one of a research job's sources in the PC's browser.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_source(
+    state: State<'_, AppState>,
+    job_id: String,
+    index: u32,
+) -> CommandResult<()> {
+    let job = state.store.job(&job_id).await?.ok_or(AppError::NotFound)?;
+    let url = source_url(&job, index as usize).ok_or(AppError::NotFound)?;
+    open_in_browser(&url).map_err(|error| AppError::Storage(error.to_string()))
+}
+
+#[cfg(windows)]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    // No shell is involved: the address is one argument, whatever is in it.
+    std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn open_in_browser(_url: &str) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "opening a browser is only built for Windows",
+    ))
+}
+
 // ---- recovery ---------------------------------------------------------------
 
 /// Meetings that were being recorded when the app last died.
@@ -979,6 +1109,12 @@ pub fn builder() -> Builder<tauri::Wry> {
             save_highlight,
             delete_highlight,
             ollama_chat,
+            research_settings,
+            set_search_key,
+            web_search,
+            save_job,
+            list_jobs,
+            open_source,
             unfinished_meetings,
             recover_meeting,
         ])
@@ -1017,6 +1153,32 @@ mod tests {
     #[ignore]
     fn export_ipc() {
         std::fs::write(IPC_TS, ipc_ts()).expect("src/ipc.ts must be writable");
+    }
+
+    #[test]
+    fn only_a_saved_web_address_is_opened() {
+        let job = |result: &str| JobRow {
+            id: "j_1".into(),
+            meeting_id: "m_1".into(),
+            kind: "research".into(),
+            query: "q".into(),
+            status: crate::store::JobStatus::Done,
+            result_json: Some(result.into()),
+            card_id: None,
+        };
+        let saved = job(
+            r#"{"sources":[{"title":"A","url":"https://example.com/a?b=1&c=2"},
+                           {"title":"B","url":"file:///C:/Windows/notepad.exe"},
+                           {"title":"C","url":"calc.exe"}]}"#,
+        );
+        assert_eq!(
+            source_url(&saved, 0).as_deref(),
+            Some("https://example.com/a?b=1&c=2")
+        );
+        assert_eq!(source_url(&saved, 1), None);
+        assert_eq!(source_url(&saved, 2), None);
+        assert_eq!(source_url(&saved, 3), None);
+        assert_eq!(source_url(&job("not json"), 0), None);
     }
 
     #[test]

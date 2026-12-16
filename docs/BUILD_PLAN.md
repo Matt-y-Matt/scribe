@@ -52,7 +52,7 @@ Tasks
 1. Global hold-to-talk (Ctrl+Shift+Space default; hotkey recorder in Settings; clash check against Handy's Ctrl+Space).
 2. `scribe:utterance` path: separate buffer → STT → `classifyIntent` → engine API; panel UI with time-link chips; text input fallback.
 3. Q&A: FTS5 retrieval + outline → answer with links.
-4. Research job: `SearchProvider` interface, Brave Search API first (Tavily as the second implementation) → fetch top pages → LLM summary with citations → research card + badge + panel "done" line; spoken notice only in speaking mode; job list in panel.
+4. (Typed research was built on 2026-12-16 with Ollama's web search; see DECISIONS. What is left here: asking by voice, the spoken notice, fetching pages.) Research job: `SearchProvider` interface, Brave Search API first (Tavily as the second implementation) → fetch top pages → LLM summary with citations → research card + badge + panel "done" line; spoken notice only in speaking mode; job list in panel.
 5. Wake word via sherpa-onnx KWS: train "Hey Scribe" (follow sherpa-onnx KWS docs); chime; 10 s window. If training takes > 2 days, ship hotkey-only and log the decision.
 6. TTS via Kokoro (sherpa-onnx); mic gating while speaking; speaking/silent toggle; solo-mode default.
 7. Scribe script test (TEST_PLAN §Scribe script) automated with the mock provider; manual run with the real provider.

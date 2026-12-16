@@ -1,6 +1,7 @@
-import { AudioLines, LayoutList, Search } from 'lucide-react'
+import { AudioLines, Globe, LayoutList, Search } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useStore } from 'zustand'
+import { researchRequest } from '@/engine/research'
 import { cn } from '@/lib/utils'
 import { clock } from './format'
 import { KindIcon } from './KindIcon'
@@ -9,25 +10,57 @@ import { searchMeeting, type PaletteHit } from './palette-search'
 
 // Ctrl+K (UI_SPEC §4.6): find a topic, a card or something that was said,
 // and go there. A topic or a card brings its topic into view on the map; a
-// line of the transcript plays. It sits over the map without dimming it and
-// goes away on Escape or a click elsewhere: not a dialog that stops the
-// meeting (rule 4.3).
+// line of the transcript plays. Anything typed can also be looked up on the
+// web (PRD F7.1): "research …", "check …" and "look up …" put that first. It
+// sits over the map without dimming it and goes away on Escape or a click
+// elsewhere: not a dialog that stops the meeting (rule 4.3).
 
-const GROUP: Record<PaletteHit['type'], string> = {
+/** Looking what was typed up on the web: the one row that leaves the meeting. */
+interface WebRow {
+  type: 'web'
+  id: 'web'
+  text: string
+}
+
+type Row = PaletteHit | WebRow
+
+const GROUP: Record<Row['type'], string> = {
   topic: 'Topics',
   card: 'Cards',
   line: 'Said',
+  web: 'On the web',
+}
+
+const DOES: Record<Row['type'], string> = {
+  topic: 'show',
+  card: 'show',
+  line: 'play',
+  web: 'look up',
 }
 
 export function Palette({ onClose }: { onClose: () => void }) {
-  const { state, session, actions, focusTopic, setActiveTopicId } = useLive()
+  const {
+    state,
+    session,
+    actions,
+    activeTopicId,
+    focusTopic,
+    setActiveTopicId,
+    notify,
+  } = useLive()
   const segments = useStore(session, live => live.segments)
   const [query, setQuery] = useState('')
   const [at, setAt] = useState(0)
   const list = useRef<HTMLUListElement>(null)
 
-  const hits = searchMeeting(state, segments, query.trim(), clock)
-  const chosen = Math.min(at, hits.length - 1)
+  const typed = query.trim()
+  const request = researchRequest(typed)
+  // "check the MAS rule" is searched in the meeting as "the MAS rule".
+  const hits = searchMeeting(state, segments, request.query, clock)
+  const web: WebRow[] =
+    typed === '' ? [] : [{ type: 'web', id: 'web', text: request.query }]
+  const rows: Row[] = request.asked ? [...web, ...hits] : [...hits, ...web]
+  const chosen = Math.min(at, rows.length - 1)
 
   useEffect(() => {
     list.current
@@ -35,11 +68,14 @@ export function Palette({ onClose }: { onClose: () => void }) {
       ?.scrollIntoView?.({ block: 'nearest' })
   }, [chosen])
 
-  const go = (hit: PaletteHit) => {
-    if (hit.type === 'line') {
-      actions.playSpan(hit.t0Ms, hit.t1Ms)
+  const go = (row: Row) => {
+    if (row.type === 'web') {
+      actions.research(row.text, activeTopicId)
+      notify('Looking it up. The answer comes under Research.')
+    } else if (row.type === 'line') {
+      actions.playSpan(row.t0Ms, row.t1Ms)
     } else {
-      const topicId = hit.type === 'topic' ? hit.id : hit.topicId
+      const topicId = row.type === 'topic' ? row.id : row.topicId
       setActiveTopicId(topicId)
       focusTopic(topicId)
     }
@@ -52,15 +88,15 @@ export function Palette({ onClose }: { onClose: () => void }) {
     if (event.key === 'Escape') onClose()
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setAt(Math.min(chosen + 1, hits.length - 1))
+      setAt(Math.min(chosen + 1, rows.length - 1))
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault()
       setAt(Math.max(chosen - 1, 0))
     }
     if (event.key === 'Enter') {
-      const hit = hits[chosen]
-      if (hit) go(hit)
+      const row = rows[chosen]
+      if (row) go(row)
     }
   }
 
@@ -88,7 +124,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
             aria-expanded
             aria-controls="palette-hits"
             aria-label="Search this meeting"
-            placeholder="Find a topic, a card or something that was said"
+            placeholder="Find a topic, a card or something said, or check a question on the web"
             value={query}
             onChange={event => {
               setQuery(event.target.value)
@@ -98,13 +134,14 @@ export function Palette({ onClose }: { onClose: () => void }) {
           />
           <kbd className="font-mono text-meta text-text-muted">Esc</kbd>
         </label>
-        {hits.length === 0 ? (
+        {hits.length === 0 && (
           <p role="status" className="px-3 py-3 text-body text-text-muted">
-            {query.trim() === ''
+            {typed === ''
               ? 'No topics yet.'
-              : `Nothing in this meeting matches “${query.trim()}”.`}
+              : `Nothing in this meeting matches “${request.query}”.`}
           </p>
-        ) : (
+        )}
+        {rows.length > 0 && (
           <ul
             ref={list}
             id="palette-hits"
@@ -112,11 +149,11 @@ export function Palette({ onClose }: { onClose: () => void }) {
             aria-label="Results"
             className="min-h-0 overflow-y-auto p-1"
           >
-            {hits.map((hit, index) => (
-              <li key={`${hit.type}:${hit.id}`} role="presentation">
-                {hit.type !== hits[index - 1]?.type && (
+            {rows.map((row, index) => (
+              <li key={`${row.type}:${row.id}`} role="presentation">
+                {row.type !== rows[index - 1]?.type && (
                   <p className="px-2 pt-2 pb-1 text-meta font-semibold text-text-muted">
-                    {GROUP[hit.type].toUpperCase()}
+                    {GROUP[row.type].toUpperCase()}
                   </p>
                 )}
                 <button
@@ -129,15 +166,21 @@ export function Palette({ onClose }: { onClose: () => void }) {
                     index === chosen ? 'bg-accent-soft' : 'hover:bg-surface-2'
                   )}
                   onPointerMove={() => setAt(index)}
-                  onClick={() => go(hit)}
+                  onClick={() => go(row)}
                 >
-                  {hit.type === 'card' ? (
-                    <KindIcon kind={hit.kind} className="mt-[3px]" />
-                  ) : hit.type === 'topic' ? (
+                  {row.type === 'card' ? (
+                    <KindIcon kind={row.kind} className="mt-[3px]" />
+                  ) : row.type === 'topic' ? (
                     <LayoutList
                       size={12}
                       aria-hidden
                       className="mt-[3px] shrink-0 text-text-muted"
+                    />
+                  ) : row.type === 'web' ? (
+                    <Globe
+                      size={12}
+                      aria-hidden
+                      className="mt-[3px] shrink-0 text-research"
                     />
                   ) : (
                     <AudioLines
@@ -147,15 +190,19 @@ export function Palette({ onClose }: { onClose: () => void }) {
                     />
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 text-body">{hit.text}</span>
-                    {hit.meta && (
-                      <span className="block truncate text-meta text-text-muted">
-                        {hit.meta}
-                      </span>
-                    )}
+                    <span className="line-clamp-2 text-body">
+                      {row.type === 'web'
+                        ? `Check “${row.text}” on the web`
+                        : row.text}
+                    </span>
+                    <span className="block truncate text-meta text-text-muted">
+                      {row.type === 'web'
+                        ? 'These words leave this PC. The meeting carries on.'
+                        : row.meta}
+                    </span>
                   </span>
                   <span className="shrink-0 text-meta text-text-muted">
-                    {hit.type === 'line' ? 'play' : 'show'}
+                    {DOES[row.type]}
                   </span>
                 </button>
               </li>

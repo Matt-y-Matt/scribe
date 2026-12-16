@@ -114,6 +114,12 @@ export const SettingsAssistant = fixtureHome(
   { name: 'settings', tab: 'assistant' }
 )
 
+/** No web search key yet: where to get one, and what leaves the PC. */
+export const SettingsResearch = fixtureHome(
+  { meetings: FIXTURE_MEETINGS.slice(1) },
+  { name: 'settings', tab: 'research' }
+)
+
 export const SettingsAppearance = fixtureHome(
   { meetings: FIXTURE_MEETINGS.slice(1) },
   { name: 'settings', tab: 'appearance' }

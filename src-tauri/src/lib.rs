@@ -6,6 +6,7 @@ pub mod assistants;
 pub mod audio;
 pub mod ipc;
 pub mod mcp;
+pub mod research;
 pub mod session;
 mod state;
 pub mod store;

@@ -53,18 +53,21 @@ function show() {
   const onClose = vi.fn()
   const onFocusTopic = vi.fn()
   const playSpan = vi.fn()
+  const research = vi.fn()
+  const onNotify = vi.fn()
   render(
     <LiveHarness
       store={map}
       session={session}
-      actions={{ playSpan }}
+      actions={{ playSpan, research }}
       onFocusTopic={onFocusTopic}
+      onNotify={onNotify}
     >
       <Palette onClose={onClose} />
     </LiveHarness>
   )
   const box = screen.getByRole('combobox', { name: 'Search this meeting' })
-  return { map, onClose, onFocusTopic, playSpan, box }
+  return { map, onClose, onFocusTopic, playSpan, research, onNotify, box }
 }
 
 const type = (box: HTMLElement, value: string) =>
@@ -105,15 +108,16 @@ describe('Palette', () => {
       clock
     )
     const options = screen.getAllByRole('option')
-    expect(options).toHaveLength(hits.length)
-    // Past the end stays on the last result, which is a line of transcript.
-    for (let n = 0; n < hits.length + 2; n++) {
+    // What the meeting has, then the offer to check it on the web.
+    expect(options).toHaveLength(hits.length + 1)
+    // Past the end stays on the last row.
+    for (let n = 0; n < hits.length + 3; n++) {
       fireEvent.keyDown(box, { key: 'ArrowDown' })
     }
-    expect(options[hits.length - 1]).toHaveAttribute('aria-selected', 'true')
+    expect(options[hits.length]).toHaveAttribute('aria-selected', 'true')
+    // One up is the last result, which is a line of transcript.
     fireEvent.keyDown(box, { key: 'ArrowUp' })
-    expect(options[hits.length - 2]).toHaveAttribute('aria-selected', 'true')
-    fireEvent.keyDown(box, { key: 'ArrowDown' })
+    expect(options[hits.length - 1]).toHaveAttribute('aria-selected', 'true')
 
     const last = hits[hits.length - 1]
     if (last?.type !== 'line') throw new Error('expected a line last')
@@ -141,6 +145,46 @@ describe('Palette', () => {
     ).toBeVisible()
     fireEvent.keyDown(box, { key: 'Escape' })
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('offers to check what was typed on the web, last', () => {
+    const { box, research, onNotify, onClose } = show()
+    expect(screen.queryByText(/on the web$/)).toBeNull()
+    type(box, 'artwork')
+    const options = screen.getAllByRole('option')
+    const last = options[options.length - 1] as HTMLElement
+    expect(last).toHaveTextContent('Check “artwork” on the web')
+    expect(last).toHaveTextContent('These words leave this PC.')
+    // Enter still goes to what the meeting has.
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(last)
+    expect(research).toHaveBeenCalledWith('artwork', expect.any(String))
+    expect(onNotify).toHaveBeenCalledWith(
+      'Looking it up. The answer comes under Research.'
+    )
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('"research …" and "check …" put the web first, without the verb', () => {
+    const { box, research } = show()
+    type(box, 'check that Guangzhou polo lead time is 28 days')
+    const first = screen.getAllByRole('option')[0] as HTMLElement
+    expect(first).toHaveTextContent(
+      'Check “Guangzhou polo lead time is 28 days” on the web'
+    )
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(research).toHaveBeenCalledWith(
+      'Guangzhou polo lead time is 28 days',
+      expect.any(String)
+    )
+  })
+
+  it('still offers the web when the meeting has nothing', () => {
+    const { box, research } = show()
+    type(box, 'zebra')
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(research).toHaveBeenCalledWith('zebra', expect.any(String))
   })
 
   it('keeps what is typed away from the keys of the map', () => {

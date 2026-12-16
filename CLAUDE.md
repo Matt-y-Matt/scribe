@@ -40,7 +40,7 @@ Scribe is a Windows desktop meeting secretary: it records the room, transcribes 
 - `src/screens/` one folder per screen; `screens.ts` lists every `?screen=` state, `registry.tsx` maps it to a component
 - `src/styles/tokens.css` the only place colours live · `src/components/ui/` shadcn/ui (Base UI) components · `src/ipc.ts` generated, never edited
 - `scripts/` the `replay` and `screenshot` commands (run with tsx)
-- `src-tauri/src/` Rust: `audio/`, `stt/`, `session/`, `store/` (M2); `phones/` comes in M4. `state.rs` wires them for the app; `mcp.rs` and `bin/scribe-mcp.rs` are the MCP server for assistants (a second program, same database); `src-tauri/examples/` holds the tools above
+- `src-tauri/src/` Rust: `audio/`, `stt/`, `session/`, `store/` (M2); `phones/` comes in M4. `state.rs` wires them for the app; `mcp.rs` and `bin/scribe-mcp.rs` are the MCP server for assistants (a second program, same database); `research.rs` is the web search behind mid-meeting research (the job itself is `src/screens/live/research.ts`); `src-tauri/examples/` holds the tools above
 - `src/lib/backend.ts` everything the screens ask of the Rust core, behind one interface; `fixture-backend.ts` is the stand-in for `?screen=` states and tests
 - `crates/vendor/` third-party crates copied by commit, each with its LICENSE
 - `join-page/` the phone web app (separate Vite project)

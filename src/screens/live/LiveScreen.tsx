@@ -17,14 +17,15 @@ import { NowPlaying } from './NowPlaying'
 import { Palette } from './Palette'
 import { LastTime } from './LastTime'
 import { PinsRail } from './PinsRail'
+import { ResearchRail } from './ResearchRail'
 import type { SessionActions, SessionStore } from './session'
 import { StatusStrip } from './StatusStrip'
 import { Timeline } from './Timeline'
 import { TranscriptPanel } from './TranscriptPanel'
 
 // The live meeting screen, UI_SPEC §2: the status strip, the map, the Pins
-// rail with the transcript under it, and the timeline. The scribe panel
-// joins the transcript as a second tab in M3.
+// rail, the Research rail and the transcript under them, and the timeline.
+// The scribe panel joins the transcript as a second tab with voice control.
 
 const TOAST_MS = 4_000
 
@@ -40,6 +41,8 @@ export interface LiveScreenProps {
   saidOnMs?: number
   /** The moment due dates are judged against; the clock's, unless given. */
   clockMs?: number
+  /** A piece of research open in the rail from the start, by its card's id. */
+  researchOpen?: string | null
 }
 
 function Banner({ alert, children }: { alert?: boolean; children: ReactNode }) {
@@ -156,6 +159,7 @@ export function LiveScreen({
   overlay,
   saidOnMs,
   clockMs,
+  researchOpen = null,
 }: LiveScreenProps) {
   const state = useMapState(store)
   const [canvas, dispatch] = useReducer(canvasReducer, INITIAL_CANVAS)
@@ -166,6 +170,7 @@ export function LiveScreen({
     null
   )
   const [palette, setPalette] = useState(false)
+  const [researchOpenId, setResearchOpenId] = useState(researchOpen)
   const [nowMs] = useState(() => clockMs ?? wallClockMs())
   const [toast, setToast] = useState<{ id: number; message: string } | null>(
     null
@@ -212,6 +217,11 @@ export function LiveScreen({
     focusTopic: nodeId =>
       setFocus(asked => ({ nodeId, ask: (asked?.ask ?? 0) + 1 })),
     openPalette: () => setPalette(true),
+    researchOpenId,
+    showResearch: cardId => {
+      setResearchOpenId(cardId)
+      if (cardId) actions.readResearch(cardId)
+    },
     saidOnMs: saidOnMs ?? nowMs,
     nowMs,
   }
@@ -257,6 +267,7 @@ export function LiveScreen({
             >
               <LastTime />
               <PinsRail />
+              <ResearchRail />
               <TranscriptPanel />
             </aside>
           </div>
