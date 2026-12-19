@@ -41,6 +41,7 @@ function Audio() {
   const backend = useBackend()
   const microphone = usePrefs(prefs => prefs.microphone)
   const loopback = usePrefs(prefs => prefs.loopback)
+  const secondReading = usePrefs(prefs => prefs.secondReading)
   const change = usePrefs(prefs => prefs.change)
   const devices = useQuery({
     queryKey: ['devices'],
@@ -106,6 +107,26 @@ function Audio() {
             For online calls: the other side is transcribed as “System audio”.
             Use headphones if you can: from speakers, some of the call can reach
             the microphone and show up a second time as “Room”.
+          </span>
+        </span>
+      </label>
+
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={secondReading}
+          onChange={event => change({ secondReading: event.target.checked })}
+          className="mt-0.5 size-3.5 accent-accent"
+        />
+        <span>
+          <span className="block text-body">
+            Look for decisions and who owes what
+          </span>
+          <span className="block text-meta text-text-muted">
+            A trial. Every few minutes the model on this PC reads the last
+            stretch again and adds decision and action cards to the map, with an
+            owner where one was named. On recorded meetings about half of what
+            it added was right, so check its cards; delete the wrong ones.
           </span>
         </span>
       </label>

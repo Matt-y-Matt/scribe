@@ -222,6 +222,43 @@ Matt asked for a place to take a meeting and ask AI about it ("for kang meeting,
 - **Checked:** a scripted MCP client (Node, over the real stdin and stdout of the built `scribe-mcp.exe`) ran against a copy of this PC's database: handshake, the seven tools listed, a refusal with the switch off, 8 meetings listed in 8 ms, a 30-minute transcript read as 317 paragraphs in 15 ms, a search, two tasks added, one ticked, and the rows in SQLite as the app expects them. The Settings tab was looked at under `vite dev`.
 - **Not checked:** Claude Desktop itself has not been pointed at it. "Add Scribe to Claude" was not pressed on this PC, since it changes Claude's settings and that is Matt's to do. ChatGPT's app cannot start a local program, so it cannot use this; that would need the server reachable over HTTPS, which was not built.
 
+## Decisions and owners: the second reading (2026-12-19)
+
+The third of the board proposals of 2026-12-16; Matt chose it after the open list. Built, tested on his four real meetings, and shipped **switched off**, because on those meetings it is right about half the time.
+
+**Why the boards had no decisions.** Counted on a copy of the real database (counts only, nothing of the meetings is in the repo): the four meetings of ten minutes or more held 2, 0, 0 and 0 decision cards and 1, 2, 1 and 3 actions, against 44 to 82 notes each. The last three were started with Start now, so nobody was listed, every line is "Room" or "System audio", and the note-taker had no name it was allowed to give an action to. The one meeting that has a written summary has 7 decisions and 4 actions in the summary and 0 and 1 on its board.
+
+**Built.**
+
+- `src/engine/outcomes.ts`: `OutcomeReader` follows the note-taker and, each time it has been through about 400 words, asks the same 4B model one question about that stretch (ARCHITECTURE 3.2). What comes back is checked against the transcript and added as decision and action cards beside the notes of those lines; an action the note-taker wrote with nobody named gets its owner. Nothing is rewritten or removed.
+- It runs in a live meeting, on what is left at Stop, and in Rebuild notes, when "Look for decisions and who owes what" is ticked in Settings, Audio. Off by default.
+- `pnpm notes <transcript.jsonl> --outcomes [--trace]` runs it over a recorded transcript; `--live` replays a meeting with the note-taker and the reading together.
+
+**What the real meetings gave** (4B, final prompt, 40 readings, 1 to 8 s each, 46 to 77 s a meeting in all):
+
+| Meeting | People listed | Decisions | Actions | With an owner |
+| --- | --- | --- | --- | --- |
+| 31 min | 2 | 2 | 1 | 1 |
+| 16 min | 0 | 0 | 6 | 2, both the wrong person |
+| 19 min | 0 | 1 | 5 | 0 |
+| 186 min | 0 | 2 | 5 | 0 |
+
+Read against the transcripts by Claude, not by Matt: about 3 of the 5 decisions are decisions (one has the wrong figure, one is doubtful) and about 10 of the 17 actions are things someone took on. It misses decisions a person reading would see: the 19-minute meeting has at least four.
+
+**What was tried** (five rounds; rule: a fix that fails twice is written down).
+
+1. Asking for "decisions" and "actions" as two lists: 7 decisions on the 19-minute meeting, about 2 real. The rest were a figure copied from one line, a garbled line passed on, an open question.
+2. Having the model label every point as decision, action, idea, question or fact, with the words quoted from the line, and keeping only the first two whose quote is in the transcript: the false decisions fell away. This is what shipped.
+3. Asked for the list alone, the model closed it empty on about one stretch in three. Two sentences on what the stretch was about, written first, stopped that.
+4. **The wording decides the result.** With the phrases people use to settle a thing copied into the prompt from one of the meetings, that meeting gave 3 decisions, all real. Those phrases came from the test data, so they were replaced with invented ones, and the same meeting gave 1. The 4B finds a decision when it sees a phrase it was shown, and not otherwise.
+5. The 9B on the 19-minute meeting, same prompt: 2 decisions and 8 actions, a little better, at about 21 s a reading. Too slow to follow a meeting, fine after one.
+
+**Owners.** With people listed, the owner is one of them (1 of 1 on the meeting that had a list). With nobody listed it can only be a name that was said: someone who says "I'll do it" is "Room", and gets no owner. A third person who is merely mentioned was made the owner twice. A "can" heard as a name was made the owner twice until names heard only after "okay" or "yeah" were refused.
+
+**Not verified.** Nothing here has run inside the Tauri window or in a live meeting; it ran in vitest, in the replay script against Ollama, and in the Settings screenshot. A full `--live` replay of a real meeting was started and stopped before it finished, so the reading and the note-taker sharing Ollama over a whole meeting is untested.
+
+**Next, in the order I would do them.** (1) Run the reading after Stop on the 9B instead of live on the 4B, since the written summary already gets 7 decisions from the same meeting that way. (2) A "your name" setting, so the microphone on a call is a person and "I'll do it" has an owner even when nobody is listed. (3) Show what the reading found as suggestions to accept, not as cards.
+
 ## What is still open (2026-12-19)
 
 The first of the three board proposals of 2026-12-16; Matt said to start on it.

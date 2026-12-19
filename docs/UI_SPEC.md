@@ -99,7 +99,7 @@ Three columns: Decisions · Actions (owner chip, due date picker) · Pinned (eac
 Same as Live layout but the status strip shows "REVIEW" and the timeline plays the recording; map is editable; summary and drafts are reachable via a `Summary` tab.
 
 ### 3.5 Settings
-Tabs: Audio (devices, loopback on/off, level test) · Speech (model picker with size/language/speed, download status, cloud switch with the exact confirmation copy below) · AI (provider: Ollama/Anthropic/OpenAI-compatible; key; `Test`) · Scribe (hotkey recorder, wake word on/off, spoken replies default, voice) · Sending (Telegram bot token + pairing status; SMTP) · Privacy (retention, data folder, export all, delete all) · About.
+Tabs: Audio (devices, loopback on/off, level test; and, until the AI tab exists, the trial switch "Look for decisions and who owes what", off by default) · Speech (model picker with size/language/speed, download status, cloud switch with the exact confirmation copy below) · AI (provider: Ollama/Anthropic/OpenAI-compatible; key; `Test`) · Scribe (hotkey recorder, wake word on/off, spoken replies default, voice) · Sending (Telegram bot token + pairing status; SMTP) · Privacy (retention, data folder, export all, delete all) · About.
 
 Cloud switch confirmation copy (exact): "Turn on cloud transcription? Audio from this meeting will be sent to Speechmatics (real-time, not stored by them) for transcription. Local mode keeps audio on this PC. [Keep local] [Send to cloud]".
 

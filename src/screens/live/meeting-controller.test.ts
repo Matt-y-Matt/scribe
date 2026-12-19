@@ -346,6 +346,96 @@ describe('openMeeting', () => {
     expect(running.session.getState().highlights).toHaveLength(1)
   })
 
+  it('reads the lines a second time for what was decided', async () => {
+    const readings: string[] = []
+    const ollamaChat = vi.fn(async (body: string) => {
+      const sent = JSON.parse(body) as {
+        format: {
+          properties: {
+            segments?: { items: { properties: { id: { enum: string[] } } } }
+          }
+        }
+        messages: { content: string }[]
+      }
+      const notes = sent.format.properties.segments
+      const reply = notes
+        ? {
+            segments: notes.items.properties.id.enum.map(id => ({
+              id,
+              type: 'new',
+              header: 'OFF',
+              topic: 'Launch',
+              cards: [
+                { kind: 'note', owner: null, due_text: null, text: `On ${id}` },
+              ],
+            })),
+          }
+        : {
+            about: 'The banner.',
+            points: [
+              {
+                line: 'L1',
+                said: 'go with the marsh road shop for the banner',
+                type: 'decision',
+                owner: null,
+                due: null,
+                text: 'Print the banner at the Marsh Road shop.',
+              },
+            ],
+          }
+      if (!notes) readings.push(sent.messages[1]?.content ?? '')
+      return JSON.stringify({ message: { content: JSON.stringify(reply) } })
+    })
+    const words = (n: number) =>
+      Array.from({ length: 30 }, (_, k) => `w${n}x${k}`).join(' ')
+    const { backend } = core(
+      meeting({
+        agenda: [],
+        participants: ['Matt', 'Zach'],
+        loopback: true,
+        started_at_ms: 1,
+        ended_at_ms: 2,
+        duration_ms: 90_000,
+      }),
+      {
+        ollamaChat,
+        getSegments: async () => [
+          segment('s_1', 0, words(1)),
+          {
+            ...segment(
+              's_2',
+              10_000,
+              `we go with the marsh road shop for the banner ${words(2)}`
+            ),
+            source: 'system',
+          },
+          segment('s_3', 20_000, words(3)),
+        ],
+      }
+    )
+    // A choice in Settings, off until the host turns it on.
+    usePrefs.setState({ secondReading: true })
+    const { store, actions, session } = await open(backend, false)
+    usePrefs.setState({ secondReading: false })
+
+    actions.rebuild()
+    await vi.waitFor(() => expect(session.getState().rebuilding).toBeNull())
+
+    // Asked once, about the lines the note-taker had been through, by name.
+    expect(readings).toHaveLength(1)
+    expect(readings[0]).toContain('PEOPLE: Matt, Zach')
+    expect(readings[0]).toContain('] Zach: we go with the marsh road shop')
+    const decisions = Object.values(store.getState().cards).filter(
+      card => card.kind === 'decision'
+    )
+    expect(decisions).toHaveLength(1)
+    expect(decisions[0]).toMatchObject({
+      text: 'Print the banner at the Marsh Road shop.',
+      segment_ids: ['s_2'],
+      source: 'engine',
+    })
+  })
+
   it('writes a finished meeting’s notes again, keeping what the host added', async () => {
     const asked: string[] = []
     // A model that notes every turn it is shown under one topic.

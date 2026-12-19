@@ -1,5 +1,6 @@
 import { ulid } from 'ulid'
 import { clearNotes } from '@/engine/actions'
+import { OutcomeReader } from '@/engine/outcomes'
 import { RowAdapter } from '@/engine/persist'
 import cardsPrompt from '@/engine/prompts/structurer-cards.md?raw'
 import { createOllamaProvider } from '@/engine/providers/ollama'
@@ -128,7 +129,7 @@ export async function openMeeting(
 
   // The structurer builds the map from what is said, on the Ollama of this
   // PC. Its requests go through the core (backend.ollamaChat).
-  const noteTaker = () =>
+  const noteTaker = (reader: OutcomeReader) =>
     new Structurer({
       store,
       provider: createOllamaProvider(
@@ -140,9 +141,26 @@ export async function openMeeting(
       log: (message, context) => logger.info(message, context),
       // A run that failed keeps its lines for the next one, so the map
       // catches up by itself; until then the host is told it is behind.
-      onRun: run => session.setState({ notesOff: run.error !== undefined }),
+      onRun: run => {
+        session.setState({ notesOff: run.error !== undefined })
+        // Only where the host asked for it in Settings: a reader that is
+        // never told what was noted has nothing to read.
+        if (prefs.secondReading && run.error === undefined) {
+          reader.noted(run.segmentIds)
+        }
+      },
     })
-  const structurer = noteTaker()
+  // The second reading: the lines the note-taker has been through, asked
+  // one thing only, what was decided and who will do what (outcomes.ts).
+  // The same model on this PC, so nothing more leaves it.
+  const secondReading = () =>
+    new OutcomeReader({
+      store,
+      transport: body => backend.ollamaChat(body),
+      log: (message, context) => logger.info(message, context),
+    })
+  const reader = secondReading()
+  const structurer = noteTaker(reader)
 
   // The note-taker reads a name where the meeting's own facts give one
   // ("Room" cannot own an action); the transcript keeps the core's label.
@@ -157,7 +175,9 @@ export async function openMeeting(
     session.setState(state => ({
       segments: withSegment(state.segments, segment),
     }))
-    structurer.segmentFinal(withName(segment))
+    const line = withName(segment)
+    reader.heard(line)
+    structurer.segmentFinal(line)
   }
 
   // A finished meeting's notes, written again by the note-taker as it is
@@ -168,16 +188,21 @@ export async function openMeeting(
     if (now.rebuilding || !now.review || now.segments.length === 0) return
     const lines = [...now.segments]
     clearNotes(store)
-    const fresh = noteTaker()
+    const again = secondReading()
+    const fresh = noteTaker(again)
     session.setState({ rebuilding: { done: 0, of: lines.length } })
     try {
       for (const [index, segment] of lines.entries()) {
-        fresh.segmentFinal(withName(segment))
+        const line = withName(segment)
+        again.heard(line)
+        fresh.segmentFinal(line)
         await fresh.idle()
         session.setState({ rebuilding: { done: index + 1, of: lines.length } })
       }
       fresh.end()
       await fresh.idle()
+      again.end()
+      await again.idle()
     } finally {
       session.setState({ rebuilding: null })
     }
@@ -234,8 +259,11 @@ export async function openMeeting(
         modelMissing: next.transcribing || stopped ? false : state.modelMissing,
         micLost: stopped ? false : state.micLost,
       }))
-      if (stopped) structurer.end()
-      else structurer.clock(next.elapsed_ms)
+      if (stopped) {
+        structurer.end()
+        // What is left to read is read once the notes of it are written.
+        void structurer.idle().then(() => reader.end())
+      } else structurer.clock(next.elapsed_ms)
       // The meeting is over: clean its transcript up while the host reads
       // the end screen. The summary waits for it.
       if (justStopped) cleanQuietly()

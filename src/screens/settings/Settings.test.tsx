@@ -49,10 +49,22 @@ describe('Settings, Audio', () => {
 
   it('turns system audio on and off', async () => {
     show('audio')
-    const box = await screen.findByRole('checkbox')
+    const box = await screen.findByRole('checkbox', {
+      name: /Also record what this PC plays/,
+    })
     expect(box).not.toBeChecked()
     fireEvent.click(box)
     expect(usePrefs.getState().loopback).toBe(true)
+  })
+
+  it('leaves the second reading off until it is asked for', async () => {
+    show('audio')
+    const box = await screen.findByRole('checkbox', {
+      name: /Look for decisions and who owes what/,
+    })
+    expect(box).not.toBeChecked()
+    fireEvent.click(box)
+    expect(usePrefs.getState().secondReading).toBe(true)
   })
 
   it('says so when the PC has no microphone', async () => {

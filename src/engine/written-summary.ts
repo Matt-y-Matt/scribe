@@ -221,7 +221,7 @@ export function stretchesOf(
 
 const tidy = (value: string) => value.replace(/\s+/g, ' ').trim()
 /** "None", "Nothing specific was assigned": a list filled in to say it is empty. */
-const saysNothing = (value: string) =>
+export const saysNothing = (value: string) =>
   value === '' || /^(none|nothing|n\/a|no\b)/i.test(value)
 const tidyList = (values: readonly string[]) =>
   values.map(tidy).filter(value => !saysNothing(value))
@@ -243,7 +243,7 @@ function unique<T>(rows: readonly T[], same: (a: T, b: T) => boolean): T[] {
   return kept
 }
 
-interface Said {
+export interface Said {
   participants: readonly string[]
   /** Every word of the transcript. */
   words: ReadonlySet<string>
@@ -264,7 +264,10 @@ const capitalised = (name: string) =>
  * listed, a name of at most three words that was said in the meeting: the
  * model may not make one up.
  */
-function ownerOf(owner: string | null | undefined, said: Said): string | null {
+export function ownerOf(
+  owner: string | null | undefined,
+  said: Said
+): string | null {
   const name = tidy(owner ?? '')
   if (said.participants.length > 0) {
     const known = new Map(said.participants.map(n => [n.toLowerCase(), n]))

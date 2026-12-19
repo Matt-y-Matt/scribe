@@ -10,6 +10,12 @@ export interface Prefs {
   /** Also record and transcribe what the PC plays (PRD F2.2). */
   loopback: boolean
   modelId: string
+  /**
+   * The second reading (engine/outcomes.ts): the model on this PC goes over
+   * the lines again for decisions and who owes what. Off until asked for: on
+   * the real recordings about half of what it wrote down was right.
+   */
+  secondReading: boolean
 }
 
 /** The local default (DECISIONS 2026-11-17). */
@@ -19,6 +25,7 @@ export const DEFAULT_PREFS: Prefs = {
   microphone: null,
   loopback: false,
   modelId: DEFAULT_MODEL_ID,
+  secondReading: false,
 }
 
 const KEY = 'prefs'
@@ -38,13 +45,13 @@ export const usePrefs = create<PrefsStore>((set, get) => ({
   },
   change: patch => {
     set(patch)
-    const { microphone, loopback, modelId } = get()
-    void setSetting(KEY, { microphone, loopback, modelId })
+    const { microphone, loopback, modelId, secondReading } = get()
+    void setSetting(KEY, { microphone, loopback, modelId, secondReading })
   },
 }))
 
 /** The saved choices as they are now, for code outside React. */
 export function currentPrefs(): Prefs {
-  const { microphone, loopback, modelId } = usePrefs.getState()
-  return { microphone, loopback, modelId }
+  const { microphone, loopback, modelId, secondReading } = usePrefs.getState()
+  return { microphone, loopback, modelId, secondReading }
 }
