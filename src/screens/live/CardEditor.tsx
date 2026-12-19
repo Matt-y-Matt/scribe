@@ -7,17 +7,24 @@ import {
 } from 'react'
 import { Button } from '@/components/ui/button'
 import { addCard, deleteCard, editCard } from '@/engine/actions'
-import { CARD_KINDS, type Card, type CardKind } from '@/engine/model'
+import {
+  CARD_KINDS,
+  OPEN_KINDS,
+  type Card,
+  type CardKind,
+  type OpenKind,
+} from '@/engine/model'
 import { cn } from '@/lib/utils'
 import { wallClockMs } from './format'
 import { KindIcon } from './KindIcon'
-import { KIND_LABEL } from './kinds'
+import { KIND_LABEL, OPEN_LABEL } from './kinds'
 import { useLive } from './live-context'
+import { OpenIcon } from './OpenTag'
 import { knownOwners, ownerMention } from './owners'
 import { claimTyping } from './type-ahead'
 
 // A card being written or changed by hand (PRD F4.6): its text, its kind,
-// and for an action who owes it and by when. It sits in the card's own row,
+// whether it is still open, and for an action who owes it and by when. It sits in the card's own row,
 // so nothing covers the map (rule 4.3). Saving is one operation: Ctrl+Z
 // takes all of it back.
 
@@ -28,6 +35,7 @@ export function CardEditor({
   card,
   topicId,
   kind: startKind = 'note',
+  open: startOpen = null,
   onDone,
 }: {
   /** The card being changed. Without one, a new card for `topicId`. */
@@ -35,6 +43,8 @@ export function CardEditor({
   topicId: string
   /** The kind a new card starts as: N, A or D was pressed. */
   kind?: CardKind
+  /** A new card starts as an open question or a blocker: Q or B was pressed. */
+  open?: OpenKind | null
   onDone: () => void
 }) {
   const { store, state, notify, session } = useLive()
@@ -44,6 +54,12 @@ export function CardEditor({
   const [due, setDue] = useState(card?.due_text ?? '')
   const [done, setDone] = useState(
     card !== undefined && card.done_at_ms !== null
+  )
+  const [open, setOpen] = useState<OpenKind | null>(
+    card ? (card.open_kind ?? null) : startOpen
+  )
+  const [settled, setSettled] = useState(
+    card !== undefined && card.settled_t_ms != null
   )
   const owners = useId()
   const textBox = useRef<HTMLTextAreaElement>(null)
@@ -84,6 +100,9 @@ export function CardEditor({
           fields.kind === 'action' && done
             ? (card.done_at_ms ?? wallClockMs())
             : null,
+        open_kind: open,
+        // Keep when it was settled; only a change of mind changes it.
+        settled_t_ms: open && settled ? (card.settled_t_ms ?? store.now) : null,
       })
     }
     // A card the host writes once the meeting is over is one they vouch
@@ -91,6 +110,7 @@ export function CardEditor({
     else {
       addCard(store, topicId, {
         ...fields,
+        open_kind: open,
         confirmed: session.getState().review,
       })
     }
@@ -159,6 +179,38 @@ export function CardEditor({
             {kind === option && <span>{KIND_LABEL[option]}</span>}
           </button>
         ))}
+      </div>
+
+      {/* Something to come back to: it goes on the rail's Open list. */}
+      <div role="group" aria-label="Still open" className="flex gap-1">
+        {OPEN_KINDS.map(option => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={open === option}
+            className={cn(
+              'flex h-6 items-center gap-1 rounded-md border px-1.5 text-meta transition-opacity duration-150 ease-out',
+              open === option
+                ? 'border-accent bg-accent-soft'
+                : 'border-transparent text-text-muted hover:bg-surface-2'
+            )}
+            onClick={() => setOpen(open === option ? null : option)}
+          >
+            <OpenIcon kind={option} decorative />
+            {OPEN_LABEL[option]}
+          </button>
+        ))}
+        {card && open && (
+          <label className="ml-auto flex items-center gap-1.5 text-secondary">
+            <input
+              type="checkbox"
+              checked={settled}
+              onChange={event => setSettled(event.target.checked)}
+              className="size-3.5 accent-accent"
+            />
+            Settled
+          </label>
+        )}
       </div>
 
       {owed && (

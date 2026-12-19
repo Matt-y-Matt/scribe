@@ -441,6 +441,52 @@ test.describe('from the keyboard and in one click', () => {
     expect(errors).toEqual([])
   })
 
+  test('B writes a blocker down; it waits on the Open list until settled', async ({
+    page,
+  }) => {
+    const errors = await open(page, 'live')
+    const rail = page.getByRole('region', { name: /^OPEN/ })
+    await expect(rail).toContainText('OPEN (0)')
+    await topic(page, 'Lead times')
+      .getByRole('heading', { name: 'Lead times' })
+      .click()
+
+    await page.keyboard.press('b')
+    const form = topic(page, 'Lead times').getByRole('form', {
+      name: 'New card',
+    })
+    await expect(form.getByRole('button', { name: 'Blocker' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await expect(form.getByLabel('Card text')).toHaveValue('')
+    await page.keyboard.type('Nobody knows who signs off the fabric')
+    await page.keyboard.press('Enter')
+
+    const added = topic(page, 'Lead times')
+      .getByRole('listitem')
+      .filter({ hasText: 'Nobody knows who signs off the fabric' })
+    await expect(added.locator('[data-open]')).toHaveAttribute(
+      'data-open',
+      'blocker'
+    )
+    await expect(rail).toContainText('OPEN (1)')
+    await expect(rail.getByRole('listitem')).toContainText(
+      'Blocker · 00:06:21 · Lead times'
+    )
+
+    await rail.getByRole('button', { name: /^Settled:/ }).click()
+    await expect(rail).toContainText('OPEN (0)')
+    await expect(added.locator('[data-open]')).toHaveAttribute(
+      'data-open',
+      'settled'
+    )
+    // Ctrl+Z: it is open again.
+    await page.keyboard.press('Control+z')
+    await expect(rail).toContainText('OPEN (1)')
+    expect(errors).toEqual([])
+  })
+
   test('the owner chip gives an action to someone else in two clicks', async ({
     page,
   }) => {

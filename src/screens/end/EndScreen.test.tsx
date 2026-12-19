@@ -137,6 +137,8 @@ describe('EndScreen', () => {
             created_t_ms: 380_000,
             confirmed: false,
             done_at_ms: null,
+            open_kind: null,
+            settled_t_ms: null,
             order_key: 99,
           },
         },

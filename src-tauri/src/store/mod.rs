@@ -63,6 +63,10 @@ text_enum!(CardKind {
 });
 text_enum!(CardStatus { Proposed => "proposed", Accepted => "accepted", Dismissed => "dismissed" });
 text_enum!(
+    /// Why a card is on the meeting's list of what is still open.
+    OpenKind { Question => "question", Blocker => "blocker" }
+);
+text_enum!(
     /// Who made a change to the map.
     ChangeSource { Engine => "engine", User => "user", Scribe => "scribe" }
 );
@@ -170,6 +174,10 @@ pub struct CardRow {
     pub confirmed: bool,
     /// When an action was marked done, on the wall clock; `None` while open.
     pub done_at_ms: Option<f64>,
+    /// Set when the host marked the card as something to come back to.
+    pub open_kind: Option<OpenKind>,
+    /// Meeting clock when an open card was settled; `None` while it is open.
+    pub settled_t_ms: Option<u32>,
     pub order_key: f64,
 }
 
@@ -285,6 +293,11 @@ fn card_from(row: &SqliteRow) -> Result<CardRow> {
         created_t_ms: ms(row, "created_t_ms")?,
         confirmed: row.try_get::<i64, _>("confirmed")? != 0,
         done_at_ms: wall(row, "done_at_ms")?,
+        open_kind: row
+            .try_get::<Option<&str>, _>("open_kind")?
+            .map(OpenKind::parse)
+            .transpose()?,
+        settled_t_ms: opt_ms(row, "settled_t_ms")?,
         order_key: row.try_get("order_key")?,
     })
 }
@@ -729,8 +742,9 @@ impl Store {
         for card in &patch.cards {
             sqlx::query(
                 "INSERT OR REPLACE INTO cards (id, meeting_id, topic_id, kind, text, owner, due_text, \
-                 segment_ids_json, status, source, created_t_ms, confirmed, done_at_ms, order_key) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 segment_ids_json, status, source, created_t_ms, confirmed, done_at_ms, open_kind, \
+                 settled_t_ms, order_key) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&card.id)
             .bind(&card.meeting_id)
@@ -745,6 +759,8 @@ impl Store {
             .bind(card.created_t_ms)
             .bind(card.confirmed)
             .bind(card.done_at_ms.map(|at| at as i64))
+            .bind(card.open_kind.map(OpenKind::as_str))
+            .bind(card.settled_t_ms)
             .bind(card.order_key)
             .execute(&mut *tx)
             .await?;
@@ -1147,6 +1163,8 @@ mod tests {
             created_t_ms: 4_200,
             confirmed: false,
             done_at_ms: None,
+            open_kind: None,
+            settled_t_ms: None,
             order_key: 1.5,
         }
     }
@@ -1609,6 +1627,9 @@ mod tests {
         // A later commit: the card moves and is edited, a topic goes.
         let mut moved = card("c_1", "t_2", "Call Ross tomorrow");
         moved.owner = None;
+        // Marked as a blocker, and settled later in the meeting.
+        moved.open_kind = Some(OpenKind::Blocker);
+        moved.settled_t_ms = Some(61_000);
         store
             .map_save(&MapPatch {
                 cards: vec![moved.clone()],

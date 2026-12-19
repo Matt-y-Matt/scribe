@@ -2,6 +2,7 @@ import {
   openSuggestions,
   type CardKind,
   type MapState,
+  type OpenKind,
   type Suggestion,
 } from '@/engine/model'
 
@@ -14,6 +15,12 @@ export const KIND_LABEL: Record<CardKind, string> = {
   action: 'Action',
   research: 'Research',
   quote: 'Quote',
+}
+
+/** What a card that is still open is called. */
+export const OPEN_LABEL: Record<OpenKind, string> = {
+  question: 'Open question',
+  blocker: 'Blocker',
 }
 
 /** The order kinds are counted in when cards are collapsed. */

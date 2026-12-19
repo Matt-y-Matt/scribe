@@ -16,6 +16,7 @@ import { COLLAPSE_ZOOM, MapCanvas } from './MapCanvas'
 import { NowPlaying } from './NowPlaying'
 import { Palette } from './Palette'
 import { LastTime } from './LastTime'
+import { OpenRail } from './OpenRail'
 import { PinsRail } from './PinsRail'
 import { ResearchRail } from './ResearchRail'
 import type { SessionActions, SessionStore } from './session'
@@ -263,10 +264,11 @@ export function LiveScreen({
             </section>
             <aside
               aria-label="Pins and transcript"
-              className="flex w-[320px] shrink-0 flex-col border-l bg-surface"
+              className="flex min-h-0 w-[320px] shrink-0 flex-col overflow-hidden border-l bg-surface"
             >
               <LastTime />
               <PinsRail />
+              <OpenRail />
               <ResearchRail />
               <TranscriptPanel />
             </aside>

@@ -14,6 +14,7 @@ export const SCREEN_IDS = [
   'live-zoomed-out',
   'live-last-time',
   'live-research',
+  'live-open',
   'paused',
   'nomic-error',
   'model-missing',

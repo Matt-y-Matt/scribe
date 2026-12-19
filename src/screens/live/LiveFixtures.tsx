@@ -6,6 +6,7 @@ import { fixtureBackend } from '@/lib/fixture-backend'
 import { FIXTURE_PINS, fixtureStore, type FixtureOptions } from './fixture'
 import { fixtureSession, type FixtureMode } from './fixture-session'
 import { MeetingScreen } from './MeetingScreen'
+import { seedOpen } from './open-fixture'
 import { fixtureResearch, seedResearch } from './research-fixture'
 import { installTestHook } from './test-hook'
 
@@ -18,18 +19,23 @@ function fixtureScreen(
   mode: FixtureMode = 'recording',
   lastTime = false,
   /** Three things looked up on the web, one of them open. */
-  research = false
+  research = false,
+  /** A blocker, an open question and one settled, marked by the host. */
+  open = false
 ) {
   return function LiveFixture() {
-    const [store] = useState(() =>
-      mode === 'no-mic' || mode === 'model-missing' || mode === 'notes-off'
-        ? // Nothing was written, so nothing is on the map but the agenda.
-          new MapStore({
-            meeting: fixtureStore().getState().meeting,
-            agenda: ['CLA quote', 'Supplier delays', 'Designer hire'],
-          })
-        : fixtureStore(options)
-    )
+    const [store] = useState(() => {
+      const map =
+        mode === 'no-mic' || mode === 'model-missing' || mode === 'notes-off'
+          ? // Nothing was written, so nothing is on the map but the agenda.
+            new MapStore({
+              meeting: fixtureStore().getState().meeting,
+              agenda: ['CLA quote', 'Supplier delays', 'Designer hire'],
+            })
+          : fixtureStore(options)
+      if (open) seedOpen(map)
+      return map
+    })
     const [{ session, actions, researchOpen }] = useState(() => {
       const made = fixtureSession({ until: options.until, mode, lastTime })
       return {
@@ -115,6 +121,19 @@ export const LiveResearch = fixtureScreen(
   undefined,
   'recording',
   false,
+  true
+)
+
+/**
+ * Mid-meeting with things to come back to: a blocker and an open question
+ * on the rail's Open list with the research still out, one question settled.
+ */
+export const LiveOpen = fixtureScreen(
+  { until: 's022' },
+  undefined,
+  'recording',
+  false,
+  true,
   true
 )
 

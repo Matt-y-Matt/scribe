@@ -30,6 +30,8 @@ const owed = (
     created_t_ms: 60_000,
     confirmed: true,
     done_at_ms: null,
+    open_kind: null,
+    settled_t_ms: null,
     order_key: 0,
   },
   meeting_title: 'Weekly',

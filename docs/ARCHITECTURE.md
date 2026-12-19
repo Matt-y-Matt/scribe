@@ -54,7 +54,7 @@ meetings(id, title, started_at, ended_at, mode: group|solo, privacy: local|cloud
 participants(id, meeting_id, name, source: host|phone|guest, telegram_chat_id?, email?)
 segments(id, meeting_id, t0_ms, t1_ms, speaker_participant_id?, speaker_label, source, text, confidence)   -- FTS5 on text
 topics(id, meeting_id, parent_id?, title, kind: header|topic, order_key, status: active|pinned|done, off_agenda bool, created_t_ms, pinned_t_ms?, revisited_t_ms?)
-cards(id, meeting_id, topic_id, kind: note|decision|action|research|quote, text, owner_participant_id?, due_text?, due_date?, segment_ids_json, status: proposed|accepted|dismissed, source: engine|user|scribe, created_t_ms, confirmed bool)
+cards(id, meeting_id, topic_id, kind: note|decision|action|research|quote, text, owner_participant_id?, due_text?, due_date?, segment_ids_json, status: proposed|accepted|dismissed, source: engine|user|scribe, created_t_ms, confirmed bool, open_kind?: question|blocker, settled_t_ms?)   -- open_kind is set by a person only; unsettled ones are the rail's Open list (`openCards` in `src/engine/model.ts`)
 suggestions(id, meeting_id, kind: move|merge|pin, payload_json, status: open|accepted|dismissed, created_t_ms)
 highlights(id, meeting_id, t0_ms, t1_ms, label)
 notes(id, meeting_id, participant_id, topic_id?, t_ms, text, shared bool)

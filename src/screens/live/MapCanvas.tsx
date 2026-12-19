@@ -27,7 +27,12 @@ import { ArrowDown } from 'lucide-react'
 import { useEffect, useRef, useState, type ActionDispatch } from 'react'
 import { Button } from '@/components/ui/button'
 import { addTopic, moveCard, moveTopic, pinTopic } from '@/engine/actions'
-import { headersOf, type Card, type CardKind } from '@/engine/model'
+import {
+  headersOf,
+  type Card,
+  type CardKind,
+  type OpenKind,
+} from '@/engine/model'
 import type { CanvasAction, CanvasState } from './canvas-state'
 import { CardFace, type DropTarget } from './CardRow'
 import { KIND_BLOCK } from './kinds'
@@ -53,7 +58,7 @@ export const COLLAPSE_ZOOM = 0.5
 const READ_ZOOM = 0.9
 
 /** Room for the new-card box under a topic, in map pixels. */
-const EDITOR_HEIGHT = 190
+const EDITOR_HEIGHT = 220
 /** The strip at the bottom of the map where Tidy, Fit and zoom sit. */
 const CONTROLS_HEIGHT = 56
 
@@ -166,8 +171,9 @@ function Flow({
   }, [focus, flow])
 
   // N, A, D: write a note, an action or a decision on the topic on the
-  // table, without reaching for the mouse.
-  const writeCard = (kind: CardKind) => {
+  // table, without reaching for the mouse. Q and B: a note that starts out
+  // as an open question or a blocker, for the rail's Open list.
+  const writeCard = (kind: CardKind | OpenKind) => {
     const map = store.getState()
     const [header] = headersOf(map)
     const topicId =
@@ -227,7 +233,15 @@ function Flow({
       if (key === 't') tidy()
       // P pins the topic on the table (UI_SPEC §4.6); Ctrl+Z takes it back.
       if (key === 'p' && activeTopicId) pinTopic(store, activeTopicId)
-      const kind = ({ n: 'note', a: 'action', d: 'decision' } as const)[key]
+      const kind = (
+        {
+          n: 'note',
+          a: 'action',
+          d: 'decision',
+          q: 'question',
+          b: 'blocker',
+        } as const
+      )[key]
       if (kind) {
         // Not into the box that is about to open.
         event.preventDefault()

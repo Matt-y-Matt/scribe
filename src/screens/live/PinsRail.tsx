@@ -53,7 +53,11 @@ export function PinsRail() {
   return (
     <section
       aria-labelledby="pins-title"
-      className="flex max-h-[40%] min-h-0 flex-col border-b"
+      // An empty section is two lines and keeps them; a list gives way to
+      // the transcript and scrolls.
+      className={`flex max-h-[40%] min-h-0 flex-col overflow-hidden border-b ${
+        pins.length === 0 ? 'shrink-0' : ''
+      }`}
     >
       <h2
         id="pins-title"

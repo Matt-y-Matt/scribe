@@ -304,6 +304,9 @@ export function applyOps(
           created_t_ms: startOf(cited),
           confirmed: false,
           done_at_ms: null,
+          // What is open is a person's call; the note-taker never says so.
+          open_kind: null,
+          settled_t_ms: null,
           order_key: nextOrder(cardsIn(state(), topic.id)),
         }
         const entry = store.commit(

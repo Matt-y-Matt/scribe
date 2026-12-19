@@ -539,7 +539,15 @@ export type CardRow = { id: string; meeting_id: string; topic_id: string; kind: 
 /**
  * When an action was marked done, on the wall clock; `None` while open.
  */
-done_at_ms: number | null; order_key: number }
+done_at_ms: number | null; 
+/**
+ * Set when the host marked the card as something to come back to.
+ */
+open_kind: OpenKind | null; 
+/**
+ * Meeting clock when an open card was settled; `None` while it is open.
+ */
+settled_t_ms: number | null; order_key: number }
 export type CardStatus = "proposed" | "accepted" | "dismissed"
 /**
  * Who made a change to the map.
@@ -675,6 +683,10 @@ participants: string[] }
  * Home lists across meetings and a new meeting shows from the last one.
  */
 export type OpenAction = { card: CardRow; meeting_title: string; meeting_created_at_ms: number; topic_title: string }
+/**
+ * Why a card is on the meeting's list of what is still open.
+ */
+export type OpenKind = "question" | "blocker"
 /**
  * `playback:state` — where the playhead is, about ten times a second while
  * playing, and once when playing stops.

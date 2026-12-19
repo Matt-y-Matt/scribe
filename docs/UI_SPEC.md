@@ -75,6 +75,9 @@ Topic node (min 240 px, max 320 px wide):
 ### 2.3 Pins rail (right top, 320 px wide, max 40% height, scroll)
 Header "PINS (n)". Each pin: title (13/600), "pinned at 00:03:16 · 3 cards" (11 mono), buttons `Revisit now` (sets as active topic; shows in map with accent outline) and `Schedule` (adds to end-screen schedule list). Empty state: "Nothing pinned. Say "pin it" or tap Pin on an off-topic card."
 
+### 2.3a Open list (right, under Pins, max 30% height, scroll; added 2026-12-19)
+Header "OPEN (n)". What the meeting has to come back to: cards a person marked as a blocker (first) or an open question and has not settled, then research that is still out or has an unread answer. Row: icon, text, "Blocker · 00:02:25 · Lead times" (11); click shows the topic on the map; two buttons, research this and settled. Keys: `Q` new open question, `B` new blocker. On the map an open card wears a small tag under its text ("Blocker", "Open question"; grey with a tick once settled). Empty state: "Nothing to come back to. Press Q for an open question or B for a blocker."
+
 ### 2.4 Scribe panel (right bottom, remaining height)
 Conversation list, newest at bottom. Entries: `You:` (hold-to-talk transcript, mono 12) · `Scribe:` (13, answers include time links as `00:01:06` chips that seek) · job rows (`⟲ researching …` with a spinner, becomes `✓ done` with a `View` link that scrolls the map to the card). Bottom: a one-line text input (type instead of talk) and a hint "hold Ctrl+Shift+Space to talk". While the hotkey is held: a 24 px live level bar replaces the hint and the panel border turns accent. Speaking mode on: a speaker icon in the panel header; a stop button appears while TTS plays.
 

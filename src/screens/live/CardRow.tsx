@@ -1,7 +1,14 @@
 import { useDraggable, useDroppable } from '@dnd-kit/core'
-import { Hourglass, Pencil, Search } from 'lucide-react'
+import {
+  Check,
+  CircleQuestionMark,
+  Hourglass,
+  Pencil,
+  Search,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { markOpen, settleCard } from '@/engine/actions'
 import type { Card } from '@/engine/model'
 import { dueNote, lateText } from '@/lib/due'
 import { cn } from '@/lib/utils'
@@ -10,6 +17,7 @@ import { clock, initials } from './format'
 import { KindIcon } from './KindIcon'
 import { KIND_BLOCK } from './kinds'
 import { useLive } from './live-context'
+import { OpenTag } from './OpenTag'
 import { OwnerPicker } from './OwnerPicker'
 import { researchStatus, type Research } from './research'
 
@@ -74,6 +82,11 @@ export function CardFace({
                 {lateText(late)}
               </span>
             )}
+          </p>
+        )}
+        {card.open_kind != null && (
+          <p className="mt-0.5 flex">
+            <OpenTag card={card} />
           </p>
         )}
       </div>
@@ -153,8 +166,10 @@ function ResearchRow({ card, research }: { card: Card; research: Research }) {
 }
 
 function NoteRow({ card }: { card: Card }) {
-  const { session, actions, editingId, setEditingId, notify } = useLive()
+  const { store, session, actions, editingId, setEditingId, notify } = useLive()
   const editing = editingId === card.id
+  // Still to come back to: marked open, and nobody has settled it.
+  const open = card.open_kind != null && card.settled_t_ms == null
   // The span the card was made from: its first cited segment to its last.
   const endMs = useStore(session, state => {
     let end = 0
@@ -247,6 +262,36 @@ function NoteRow({ card }: { card: Card }) {
         <span className="font-mono text-meta text-text-muted">
           {clock(card.created_t_ms)}
         </span>
+        {open ? (
+          <button
+            type="button"
+            aria-label="Settled"
+            className="flex size-5 items-center justify-center rounded-md text-text-muted hover:bg-surface-2"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation()
+              settleCard(store, card.id)
+              notify('Settled. It is off the Open list.')
+            }}
+          >
+            <Check size={11} aria-hidden />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Flag as open"
+            className="flex size-5 items-center justify-center rounded-md text-text-muted hover:bg-surface-2"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation()
+              // What was settled and comes up again keeps what it was.
+              markOpen(store, card.id, card.open_kind ?? 'question')
+              notify('Marked open. It is on the Open list until it is settled.')
+            }}
+          >
+            <CircleQuestionMark size={11} aria-hidden />
+          </button>
+        )}
         <button
           type="button"
           aria-label="Research this"

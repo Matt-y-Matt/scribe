@@ -7,6 +7,7 @@ import {
   type CardKind,
   type Change,
   type LogEntry,
+  type OpenKind,
   type Source,
   type Suggestion,
   type Topic,
@@ -218,6 +219,10 @@ export interface CardEdit {
   confirmed?: boolean
   /** When it was done (wall clock), or null to open it again. */
   done_at_ms?: number | null
+  /** Something to come back to, or null for a card like any other. */
+  open_kind?: OpenKind | null
+  /** Meeting clock when it was settled, or null while it is open. */
+  settled_t_ms?: number | null
 }
 
 /**
@@ -261,9 +266,45 @@ export function editCard(
   return store.commit('edit_card', source, [cardChange(card, after)])
 }
 
+/**
+ * Puts a card on the list of what is still open, as a question or a blocker,
+ * or (with null) takes it off. Marking it again opens it again.
+ */
+export function markOpen(
+  store: MapStore,
+  cardId: string,
+  open: OpenKind | null,
+  source: Source = 'user'
+): LogEntry | null {
+  return editCard(
+    store,
+    cardId,
+    { open_kind: open, settled_t_ms: null },
+    source
+  )
+}
+
+/** An open card is settled, now; or, with false, open again. */
+export function settleCard(
+  store: MapStore,
+  cardId: string,
+  settled = true,
+  source: Source = 'user'
+): LogEntry | null {
+  if (store.getState().cards[cardId]?.open_kind == null) return null
+  return editCard(
+    store,
+    cardId,
+    { settled_t_ms: settled ? store.now : null },
+    source
+  )
+}
+
 export interface NewCard {
   kind: CardKind
   text: string
+  /** Written straight down as an open question or a blocker. */
+  open_kind?: OpenKind | null
   owner?: string | null
   due_text?: string | null
   segment_ids?: readonly string[]
@@ -300,6 +341,8 @@ export function addCard(
     created_t_ms: card.t_ms ?? store.now,
     confirmed: card.confirmed ?? false,
     done_at_ms: null,
+    open_kind: card.open_kind ?? null,
+    settled_t_ms: null,
     order_key: nextOrder(cardsIn(state, topic.id)),
   }
   store.commit('add_card', source, [

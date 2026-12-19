@@ -13,6 +13,13 @@ export const CARD_KINDS = [
 ] as const
 export type CardKind = (typeof CARD_KINDS)[number]
 
+/**
+ * Why a card is on the list of what is still open: something nobody could
+ * answer yet, or something the meeting cannot get past until it is dealt with.
+ */
+export const OPEN_KINDS = ['question', 'blocker'] as const
+export type OpenKind = (typeof OPEN_KINDS)[number]
+
 /** Who made a change. Only `user` and `scribe` changes can be undone. */
 export type Source = 'engine' | 'user' | 'scribe'
 
@@ -55,6 +62,13 @@ export interface Card {
    * 1970); null while it is open. Open actions carry over to later meetings.
    */
   done_at_ms: number | null
+  /**
+   * Set when a person marked the card as something to come back to. The
+   * note-taker never sets it.
+   */
+  open_kind: OpenKind | null
+  /** Meeting clock when an open card was settled; null while it is open. */
+  settled_t_ms: number | null
   /** Sort position inside the topic, ascending. */
   order_key: number
 }
@@ -181,6 +195,28 @@ export function cardsIn(state: MapState, topicId: string): Card[] {
   return Object.values(state.cards)
     .filter(card => card.topic_id === topicId && card.status !== 'dismissed')
     .sort(byOrder)
+}
+
+/**
+ * What the meeting still has to come back to: open questions and blockers
+ * nobody has settled. Blockers first, then in the order they came up.
+ */
+export function openCards(state: MapState): Card[] {
+  return Object.values(state.cards)
+    .filter(
+      card =>
+        // `!= null`: a row saved before these fields existed has neither.
+        card.open_kind != null &&
+        card.settled_t_ms == null &&
+        card.status !== 'dismissed' &&
+        state.topics[card.topic_id] !== undefined
+    )
+    .sort(
+      (a, b) =>
+        Number(b.open_kind === 'blocker') - Number(a.open_kind === 'blocker') ||
+        a.created_t_ms - b.created_t_ms ||
+        a.order_key - b.order_key
+    )
 }
 
 export function openSuggestions(state: MapState): Suggestion[] {

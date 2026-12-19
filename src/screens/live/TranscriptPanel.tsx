@@ -131,7 +131,7 @@ export function TranscriptPanel() {
   return (
     <section
       aria-labelledby="transcript-title"
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-[140px] flex-1 flex-col"
     >
       <div role="tablist" className="flex h-9 shrink-0 items-center px-3">
         <h2

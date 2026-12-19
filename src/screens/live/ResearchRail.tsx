@@ -267,11 +267,11 @@ export function ResearchRail() {
     <section
       aria-labelledby="research-title"
       // An answer being read gets more of the rail than a list of questions.
-      className={`flex min-h-0 shrink-0 flex-col border-b ${
+      className={`flex min-h-0 flex-col overflow-hidden border-b ${
         items.some(item => item.cardId === researchOpenId)
-          ? 'max-h-[60%]'
+          ? 'max-h-[55%]'
           : 'max-h-[40%]'
-      }`}
+      } ${items.length === 0 ? 'shrink-0' : ''}`}
     >
       <h2
         id="research-title"

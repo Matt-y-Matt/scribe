@@ -222,6 +222,26 @@ Matt asked for a place to take a meeting and ask AI about it ("for kang meeting,
 - **Checked:** a scripted MCP client (Node, over the real stdin and stdout of the built `scribe-mcp.exe`) ran against a copy of this PC's database: handshake, the seven tools listed, a refusal with the switch off, 8 meetings listed in 8 ms, a 30-minute transcript read as 317 paragraphs in 15 ms, a search, two tasks added, one ticked, and the rows in SQLite as the app expects them. The Settings tab was looked at under `vite dev`.
 - **Not checked:** Claude Desktop itself has not been pointed at it. "Add Scribe to Claude" was not pressed on this PC, since it changes Claude's settings and that is Matt's to do. ChatGPT's app cannot start a local program, so it cannot use this; that would need the server reachable over HTTPS, which was not built.
 
+## What is still open (2026-12-19)
+
+The first of the three board proposals of 2026-12-16; Matt said to start on it.
+
+**Built.**
+
+- **Marking:** Q or B on the live screen writes a new card as an open question or a blocker under the topic the talk is on. The button in a card's corner ("Flag as open", then "Settled") does it for a card that is already there, and the card editor has the choice and a Settled tick. Every one is undone by Ctrl+Z.
+- **On the card:** a small tag, "Open question" or "Blocker"; "…, settled" in grey once it is.
+- **Open, in the rail:** between Pins and Research. Blockers first, then questions in the order they came up, then research that is still out or not yet read. Clicking a row shows its topic on the map (or opens the research answer); each card row has "research this" and "settled".
+- **Summary:** a "Still open" section in all three presets, with the time each came up.
+- **Kept:** two columns on `cards` (migration 4), so a meeting opened again has its open items.
+- **Screen:** `live-open`.
+
+**Not verified.**
+
+- Nothing here has run inside the Tauri window; it ran in vitest, in Playwright against `vite dev` and in the screenshots. Migration 4 ran in `cargo test` on a fresh database, not on Matt's real one.
+- The "Still open" section was checked in tests, not looked at on the end screen: the end fixture has nothing open.
+
+**Not built.** The note-taker never marks anything open. Open items are not on Home, not in the MCP server's `get_meeting`, and not carried into the next meeting the way open actions are ("From last time"). With the answer to a research question open, the rail at 1280×800 shows one and a half Open rows before it scrolls.
+
 ## Research in the middle of a meeting, and what the boards look like (2026-12-16)
 
 Matt asked where the project stands, for work on how the board keeps track of a meeting, and for research he can set off mid-meeting and come back to.

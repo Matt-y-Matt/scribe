@@ -1,6 +1,7 @@
 import {
   cardsIn,
   headersOf,
+  openCards,
   pinnedTopics,
   topicsUnder,
   type Card,
@@ -118,6 +119,12 @@ export function renderSummary(
   const actions = wrap.actions.filter(card => card.confirmed)
   const quotes = wrap.quotes.filter(card => card.confirmed)
   const parked = wrap.pinned.map(topic => `- ${topic.title}`)
+  // What nobody settled is in every summary: it is not the host's to untick
+  // away, it is what the next meeting starts from.
+  const stillOpen = openCards(state).map(
+    card =>
+      `- ${card.open_kind === 'blocker' ? 'Blocker: ' : ''}${card.text} (${clock(card.created_t_ms)})`
+  )
   const lines = heading(meta)
 
   if (preset === 'one-pager') {
@@ -142,7 +149,10 @@ export function renderSummary(
         )
       )
     }
-    lines.push(...section('Parked for later', parked))
+    lines.push(
+      ...section('Still open', stillOpen),
+      ...section('Parked for later', parked)
+    )
     return lines.join('\n').trimEnd() + '\n'
   }
 
@@ -155,6 +165,7 @@ export function renderSummary(
       'Actions',
       actions.map(card => actionLine(card))
     ),
+    ...section('Still open', stillOpen),
     ...section('Parked for later', parked)
   )
 

@@ -61,6 +61,8 @@ function card(store: MapStore, topicId: string, text: string): Card {
     created_t_ms: 0,
     confirmed: false,
     done_at_ms: null,
+    open_kind: null,
+    settled_t_ms: null,
     order_key: 0,
   }
 }

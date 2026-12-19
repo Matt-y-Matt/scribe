@@ -4,6 +4,7 @@ import { useState, type KeyboardEvent } from 'react'
 import { renameTopic } from '@/engine/actions'
 import {
   CARD_KINDS,
+  OPEN_KINDS,
   cardsIn,
   openSuggestions,
   type Card,
@@ -112,11 +113,15 @@ export function TopicCard({ topicId }: { topicId: string }) {
     ({ payload }) => payload.kind === 'pin' && payload.topic_id === topic.id
   )
   const active = activeTopicId === topic.id
-  // "new:<kind>:<topic id>": a card being written here, of that kind.
+  // "new:<kind>:<topic id>": a card being written here, of that kind. In
+  // place of a kind, "question" or "blocker": a note that starts out open.
   const adding =
     editingId?.startsWith('new:') && editingId.endsWith(`:${topic.id}`)
   const addingKind = CARD_KINDS.find(
     kind => editingId === `new:${kind}:${topic.id}`
+  )
+  const addingOpen = OPEN_KINDS.find(
+    open => editingId === `new:${open}:${topic.id}`
   )
 
   return (
@@ -185,9 +190,10 @@ export function TopicCard({ topicId }: { topicId: string }) {
           {adding && (
             <li className="nodrag nopan flex rounded-md border border-accent bg-surface px-2">
               <CardEditor
-                key={addingKind}
+                key={addingKind ?? addingOpen}
                 topicId={topic.id}
                 kind={addingKind}
+                open={addingOpen}
                 onDone={() => setEditingId(null)}
               />
             </li>

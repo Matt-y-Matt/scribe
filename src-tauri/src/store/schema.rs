@@ -174,4 +174,10 @@ ALTER TABLE cards ADD COLUMN done_at_ms INTEGER;
 ALTER TABLE segments ADD COLUMN live_text TEXT;
 ALTER TABLE meetings ADD COLUMN cleaned_at_ms INTEGER;
 "#,
+    // 4 — what is still open: a card the host marked as an open question or
+    // a blocker, and the meeting clock when it was settled (NULL while open).
+    r#"
+ALTER TABLE cards ADD COLUMN open_kind TEXT;
+ALTER TABLE cards ADD COLUMN settled_t_ms INTEGER;
+"#,
 ];
