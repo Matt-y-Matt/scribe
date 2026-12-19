@@ -14,6 +14,7 @@ import {
   sameLine,
   saysNothing,
   stretchesOf,
+  SUMMARY_MODEL,
   type Said,
 } from './written-summary'
 
@@ -23,11 +24,13 @@ import {
 // on real speech it files nearly everything as a note. Three real meetings
 // gave 44, 45 and 71 notes, no decision and one to three actions (docs/NOTES.md,
 // 2026-12-16), and its prompt cannot be told to look harder: six wordings each
-// broke its filing. So this is a second, separate question to the same model,
-// asked every few minutes about the stretch the note-taker has just been
-// through: only "what was settled here, and what will someone do". It reads
-// whole minutes at once, which is what a decision needs: "okay, then we go
-// with that" means nothing on the line where it is said.
+// broke its filing. So this is a second, separate question, asked once the
+// meeting is over about each few minutes of it in turn: only "what was
+// settled here, and what will someone do". It reads whole minutes at once,
+// which is what a decision needs: "okay, then we go with that" means nothing
+// on the line where it is said. It is asked after Stop and not during the
+// meeting because the model that can follow a meeting got about half of it
+// right on real recordings; after Stop the larger one has the time.
 //
 // What it finds goes on the map as cards like any other the engine writes,
 // beside the notes of the lines they came from, for the host to tick on the
@@ -54,10 +57,12 @@ export interface Outcomes {
 
 /** Words of transcript read at once: about three minutes of talk. */
 export const READING_WORDS = 400
-/** Fewer words than this at the end of a meeting settle nothing. */
-const MIN_WORDS = 40
-/** A backlog is read in stretches no longer than this. */
-const MAX_WORDS = 600
+/**
+ * Who reads: the larger model where it is pulled, as for the written summary,
+ * otherwise the one the notes use. On a real 19-minute meeting the larger one
+ * took about 21 s a reading and the smaller 1 to 8 s (docs/NOTES.md).
+ */
+export const OUTCOME_MODELS: readonly string[] = [SUMMARY_MODEL, OLLAMA_MODEL]
 /** A card is one line. Longer than this is a paragraph of the transcript. */
 const MAX_TEXT_WORDS = 30
 /** A line of which fewer of its telling words were said is made up. */
@@ -70,8 +75,6 @@ const REWORDED_SHARE = 0.25
 const LINE_SHARE = 0.6
 const REPLY_TOKENS = 1_200
 const TIMEOUT_MS = 180_000
-/** A reading is tried twice; then its lines are let go. */
-const ATTEMPTS = 2
 
 /** What a place in the transcript is. Only the first two go on the map. */
 export const POINT_TYPES = [
@@ -617,127 +620,61 @@ export interface ReadingRecord {
   decisions: number
   actions: number
   owned: number
+  /** The model that answered. */
+  model?: string
   error?: string
 }
 
-export interface ReaderOptions {
+export interface MeetingReadOptions {
   store: MapStore
   transport: OllamaTransport
-  model?: string
-  /** Words heard before a reading is due. */
+  /** Every line of the meeting, with its speaker named where known. */
+  segments: readonly SegmentFinal[]
+  /**
+   * Tried in this order; the first that answers reads the rest of the
+   * meeting. The larger model first, then the one the notes use.
+   */
+  models?: readonly string[]
+  /** Words of transcript in one reading. */
   words?: number
+  signal?: AbortSignal
   /** Never given transcript or card text. */
   log?: (message: string, context: Record<string, unknown>) => void
-  onRead?: (record: ReadingRecord) => void
+  /** Readings finished, of how many. */
+  onProgress?: (done: number, of: number) => void
 }
 
-const wordCount = (turns: readonly Turn[]) =>
-  turns.reduce((sum, turn) => sum + wordsOf(turn.text).length, 0)
-
 /**
- * Runs the second reading alongside the note-taker: it is told every line
- * that is heard and which lines the note-taker has been through, and reads
- * those once enough of them have gathered. One reading at a time.
+ * Reads a finished meeting from its first line to its last, a few minutes at
+ * a time, and puts what each reading finds on the map. A reading no model
+ * answers ends it: the notes are all still there, and it can be asked again.
  */
-export class OutcomeReader {
-  readonly readings: ReadingRecord[] = []
+export async function readMeeting(
+  options: MeetingReadOptions
+): Promise<ReadingRecord[]> {
+  const { store, transport, signal } = options
+  const models = options.models?.length ? options.models : OUTCOME_MODELS
+  const turns = toTurns(
+    options.segments.map(segment => ({
+      id: segment.id,
+      t0: segment.t0_ms,
+      t1: segment.t1_ms,
+      speaker: segment.speaker_label,
+      source: segment.source,
+      text: segment.text,
+    }))
+  )
+  const stretches = stretchesOf(turns, options.words ?? READING_WORDS)
+  const records: ReadingRecord[] = []
+  // The model that answered last: one that is not pulled is asked once.
+  let at = 0
+  options.onProgress?.(0, stretches.length)
 
-  private readonly options: ReaderOptions
-  private readonly heardLines = new Map<string, SegmentFinal>()
-  /** Been through by the note-taker, not read yet; in meeting order. */
-  private pending: SegmentFinal[] = []
-  private lastTurns: Turn[] = []
-  private ending = false
-  private inFlight: Promise<void> | null = null
-
-  constructor(options: ReaderOptions) {
-    this.options = options
-  }
-
-  get busy(): boolean {
-    return this.inFlight !== null
-  }
-
-  /** A line of the transcript, with its speaker named where known. */
-  heard(segment: SegmentFinal): void {
-    this.heardLines.set(segment.id, segment)
-  }
-
-  /** The note-taker has dealt with these lines: they can be read. */
-  noted(segmentIds: readonly string[]): void {
-    for (const id of segmentIds) {
-      const segment = this.heardLines.get(id)
-      if (segment && !this.pending.includes(segment)) this.pending.push(segment)
-    }
-    this.pending.sort((a, b) => a.t0_ms - b.t0_ms)
-    this.pump()
-  }
-
-  /** The meeting is over: read what is left, if it is worth reading. */
-  end(): void {
-    this.ending = true
-    this.pump()
-  }
-
-  /** Resolves once no reading is in flight and none is due. */
-  async idle(): Promise<void> {
-    while (this.inFlight) await this.inFlight
-  }
-
-  private turns(): Turn[] {
-    return toTurns(
-      this.pending.map(segment => ({
-        id: segment.id,
-        t0: segment.t0_ms,
-        t1: segment.t1_ms,
-        speaker: segment.speaker_label,
-        source: segment.source,
-        text: segment.text,
-      }))
-    )
-  }
-
-  private pump(): void {
-    if (this.inFlight) return
-    const turns = this.turns()
-    const words = wordCount(turns)
-    const due = this.ending
-      ? words >= MIN_WORDS
-      : words >= (this.options.words ?? READING_WORDS)
-    if (!due) {
-      // Too little left to settle anything: the reading is done.
-      if (this.ending) this.pending = []
-      return
-    }
-    // A backlog (a meeting read again, a model that fell behind) is read a
-    // few minutes at a time, as a live meeting is.
-    const [stretch = []] = stretchesOf(turns, MAX_WORDS)
-    const covered = new Set(stretch.flatMap(turn => turn.covers))
-    const last = stretch.at(-1)
-    // Filler between the turns goes with them, or it would wait for ever.
-    this.pending = this.pending.filter(
-      segment => !covered.has(segment.id) && (!last || segment.t0_ms > last.t1)
-    )
-    const record: ReadingRecord = {
-      index: this.readings.length,
-      lines: covered.size,
-      decisions: 0,
-      actions: 0,
-      owned: 0,
-    }
-    this.readings.push(record)
-    this.inFlight = this.read(stretch, record).finally(() => {
-      this.inFlight = null
-      this.options.onRead?.(record)
-      this.pump()
-    })
-  }
-
-  private async read(stretch: Turn[], record: ReadingRecord): Promise<void> {
-    const { store, transport, model } = this.options
+  for (const [index, stretch] of stretches.entries()) {
+    if (signal?.aborted) break
     const first = stretch[0]
     const last = stretch.at(-1)
-    if (!first || !last) return
+    if (!first || !last) continue
     const ids = stretch.flatMap(turn => turn.covers)
     const state = store.getState()
     const noted = Object.values(state.cards)
@@ -745,22 +682,32 @@ export class OutcomeReader {
         card =>
           live(card) &&
           (card.kind === 'decision' || card.kind === 'action') &&
-          // Of this stretch, and whatever is still without an owner.
+          // Of this stretch, and whatever near it is still without an owner.
           (cites(card, ids) ||
             (card.kind === 'action' &&
               card.owner === null &&
-              card.created_t_ms >= first.t0 - 120_000))
+              card.created_t_ms >= first.t0 - 120_000 &&
+              card.created_t_ms <= last.t1))
       )
       .sort((a, b) => a.created_t_ms - b.created_t_ms)
+    const record: ReadingRecord = {
+      index,
+      lines: ids.length,
+      decisions: 0,
+      actions: 0,
+      owned: 0,
+    }
+    records.push(record)
 
-    let failure: unknown
-    for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    let failure: unknown = new Error('no model to ask')
+    for (let model = at; model < models.length; model++) {
       try {
         const found = await readOutcomes(transport, stretch, {
           participants: state.meeting.participants,
           noted,
-          before: this.lastTurns.slice(-3),
-          model,
+          before: stretches[index - 1]?.slice(-3),
+          model: models[model],
+          signal,
         })
         const applied = applyOutcomes(
           store,
@@ -775,21 +722,29 @@ export class OutcomeReader {
         ).length
         record.actions = applied.added.length - record.decisions
         record.owned = applied.owned.length
+        record.model = models[model]
+        at = model
         failure = undefined
         break
       } catch (error) {
         failure = error ?? new Error('the reading failed')
+        if (signal?.aborted) break
       }
     }
-    this.lastTurns = stretch
     if (failure !== undefined) {
-      // The notes are all still there; this stretch is not read again.
       record.error =
         failure instanceof Error ? failure.message : String(failure)
-      this.options.log?.('outcome reading failed', {
-        reading: record.index,
-        error: record.error,
-      })
+      if (!signal?.aborted) {
+        options.log?.('outcome reading failed', {
+          reading: index,
+          of: stretches.length,
+          error: record.error,
+        })
+      }
+      // Nothing on this PC answers: the next stretch would wait as long.
+      break
     }
+    options.onProgress?.(index + 1, stretches.length)
   }
+  return records
 }

@@ -29,8 +29,8 @@ import {
   type FixtureMeta,
 } from '../src/engine/replay/fixture'
 import {
-  OutcomeReader,
   READING_WORDS,
+  readMeeting,
   readOutcomes,
 } from '../src/engine/outcomes'
 import { named, speakerNames } from '../src/engine/speakers'
@@ -188,20 +188,23 @@ if (values.live || both) {
     prompt: readFileSync(CARDS_PROMPT, 'utf8'),
     model,
   })
-  const { store, structurer, reader } = await replayIntoEngine(
-    rows,
-    meta,
-    provider,
-    {
-      paced: true,
-      liveSpeech: true,
-      reader: map => new OutcomeReader({ store: map, transport: chat, model }),
-      onRun(run) {
-        if (run.error)
-          console.log(`  run ${run.index + 1} FAILED: ${run.error}`)
-      },
-    }
-  )
+  const { store, structurer } = await replayIntoEngine(rows, meta, provider, {
+    paced: true,
+    liveSpeech: true,
+    onRun(run) {
+      if (run.error) console.log(`  run ${run.index + 1} FAILED: ${run.error}`)
+    },
+  })
+  // After the notes, as after Stop: the larger model unless one was named.
+  const readings = await readMeeting({
+    store,
+    transport: chat,
+    segments: rows.map(row => ({
+      ...toSegmentFinal(row, 'm'),
+      speaker_label: row.speaker,
+    })),
+    models: values.model ? [values.model] : undefined,
+  })
   const state = store.getState()
   const kinds = new Map<string, number>()
   console.log('LIVE NOTES')
@@ -227,7 +230,6 @@ if (values.live || both) {
       `(${structurer.runs.filter(run => run.error).length} failed), ` +
       `${structurer.dropped.length} ops dropped; ${seconds(started)}`
   )
-  const readings = reader?.readings ?? []
   const sum = (pick: (reading: (typeof readings)[number]) => number) =>
     readings.reduce((total, reading) => total + pick(reading), 0)
   console.log(

@@ -1,6 +1,5 @@
 import type { IdSource } from '../ids'
 import type { StructurerProvider } from '../providers/types'
-import type { OutcomeReader } from '../outcomes'
 import { MapStore } from '../store'
 import { Structurer, type RunRecord } from '../structurer'
 import type { FixtureMeta, FixtureSegment } from './fixture'
@@ -31,17 +30,11 @@ export interface EngineReplayOptions extends ReplayOptions {
   also?: SegmentSink
   onRun?: (run: RunRecord) => void
   log?: (message: string, context: Record<string, unknown>) => void
-  /**
-   * The second reading (outcomes.ts), run as a meeting runs it: over the
-   * lines each of the note-taker's runs has been through.
-   */
-  reader?: (store: MapStore) => OutcomeReader
 }
 
 export interface EngineReplay {
   store: MapStore
   structurer: Structurer
-  reader?: OutcomeReader
   summary: ReplaySummary
 }
 
@@ -70,25 +63,12 @@ export async function replayIntoEngine(
   provider: StructurerProvider,
   options: EngineReplayOptions = {}
 ): Promise<EngineReplay> {
-  const {
-    ids,
-    also,
-    onRun,
-    log,
-    paced,
-    liveSpeech,
-    reader: makeReader,
-    ...replayOptions
-  } = options
+  const { ids, also, onRun, log, paced, liveSpeech, ...replayOptions } = options
   const store = storeForFixture(meta, replayOptions.meetingId, ids)
-  const reader = makeReader?.(store)
   const structurer = new Structurer({
     store,
     provider,
-    onRun(run) {
-      if (!run.error) reader?.noted(run.segmentIds)
-      onRun?.(run)
-    },
+    onRun,
     log,
     liveSpeech,
   })
@@ -98,7 +78,6 @@ export async function replayIntoEngine(
     {
       segmentFinal(event) {
         also?.segmentFinal(event)
-        reader?.heard(event)
         structurer.segmentFinal(event)
       },
       end(done) {
@@ -111,18 +90,10 @@ export async function replayIntoEngine(
           ...replayOptions,
           // Never ahead of schedule, so the replay asks to wait before every
           // segment, and waiting means letting the structurer finish.
-          clock: {
-            now: () => 0,
-            sleep: async () => {
-              await structurer.idle()
-              await reader?.idle()
-            },
-          },
+          clock: { now: () => 0, sleep: () => structurer.idle() },
         }
       : replayOptions
   )
   await structurer.idle()
-  reader?.end()
-  await reader?.idle()
-  return { store, structurer, summary, reader }
+  return { store, structurer, summary }
 }

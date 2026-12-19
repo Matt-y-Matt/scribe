@@ -52,6 +52,7 @@ export function SummaryPanel({
   saveAs,
   transcript = [],
   cleaning = null,
+  reading = null,
 }: {
   meetingId: string
   /** The core: the written summary runs on it, past this screen. */
@@ -72,6 +73,12 @@ export function SummaryPanel({
    * written summary waits for the cleaner text.
    */
   cleaning?: { done: number; of: number; startedAtMs?: number } | null
+  /**
+   * The meeting is being read for decisions and who owes what (readings
+   * done, of how many; 0 of 0 while it waits). The summary waits for it too:
+   * what it finds leads the summary's lists.
+   */
+  reading?: { done: number; of: number } | null
 }) {
   const progress = useSummaryProgress(meetingId)
   const [preset, setPreset] = useState<SummaryPreset>(
@@ -243,7 +250,7 @@ export function SummaryPanel({
 
   // The first time a meeting is wrapped up, read it without being asked.
   const began = useRef(false)
-  const waiting = cleaning !== null
+  const waiting = cleaning !== null || reading !== null
   const readFirst = useRef(readMeeting)
   useEffect(() => {
     readFirst.current = readMeeting
@@ -378,6 +385,15 @@ export function SummaryPanel({
             The written summary starts once it is done.
           </p>
         </div>
+      )}
+      {reading && !cleaning && (
+        <p role="status" className="text-meta text-text-muted">
+          Looking for decisions and who owes what
+          {reading.of > 0
+            ? `: part ${Math.min(reading.done + 1, reading.of)} of ${reading.of}`
+            : ''}
+          . The written summary starts once it is done.
+        </p>
       )}
       {unread && !writing && (
         <p role="status" className="text-secondary text-text-muted">

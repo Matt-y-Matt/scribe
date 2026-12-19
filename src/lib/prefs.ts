@@ -11,9 +11,9 @@ export interface Prefs {
   loopback: boolean
   modelId: string
   /**
-   * The second reading (engine/outcomes.ts): the model on this PC goes over
-   * the lines again for decisions and who owes what. Off until asked for: on
-   * the real recordings about half of what it wrote down was right.
+   * The second reading (engine/outcomes.ts): after Stop, the model on this
+   * PC goes over the meeting again for decisions and who owes what. Off until
+   * asked for: it gets some wrong (docs/NOTES.md, 2026-12-19).
    */
   secondReading: boolean
 }

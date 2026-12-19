@@ -346,8 +346,9 @@ describe('openMeeting', () => {
     expect(running.session.getState().highlights).toHaveLength(1)
   })
 
-  it('reads the lines a second time for what was decided', async () => {
+  it('reads a finished meeting for what was decided, when asked', async () => {
     const readings: string[] = []
+    const models: string[] = []
     const ollamaChat = vi.fn(async (body: string) => {
       const sent = JSON.parse(body) as {
         format: {
@@ -356,8 +357,10 @@ describe('openMeeting', () => {
           }
         }
         messages: { content: string }[]
+        model: string
       }
       const notes = sent.format.properties.segments
+      if (!notes) models.push(sent.model)
       const reply = notes
         ? {
             segments: notes.items.properties.id.enum.map(id => ({
@@ -413,15 +416,20 @@ describe('openMeeting', () => {
         ],
       }
     )
-    // A choice in Settings, off until the host turns it on.
-    usePrefs.setState({ secondReading: true })
     const { store, actions, session } = await open(backend, false)
-    usePrefs.setState({ secondReading: false })
 
+    // The notes first. The reading is a choice in Settings, and it is off.
     actions.rebuild()
     await vi.waitFor(() => expect(session.getState().rebuilding).toBeNull())
+    expect(readings).toHaveLength(0)
 
-    // Asked once, about the lines the note-taker had been through, by name.
+    actions.findOutcomes()
+    expect(session.getState().reading).toEqual({ done: 0, of: 1 })
+    await vi.waitFor(() => expect(session.getState().reading).toBeNull())
+
+    // The larger model, as for the written summary.
+    expect(models).toEqual(['qwen3.5:9b'])
+    // About the whole meeting, with its people by name.
     expect(readings).toHaveLength(1)
     expect(readings[0]).toContain('PEOPLE: Matt, Zach')
     expect(readings[0]).toContain('] Zach: we go with the marsh road shop')
@@ -434,6 +442,82 @@ describe('openMeeting', () => {
       segment_ids: ['s_2'],
       source: 'engine',
     })
+  })
+
+  it('after Stop, reads the meeting once its transcript is cleaned up', async () => {
+    const order: string[] = []
+    const ollamaChat = vi.fn(async (body: string) => {
+      const sent = JSON.parse(body) as {
+        format: { properties: { points?: unknown } }
+      }
+      if (sent.format.properties.points) order.push('read')
+      return JSON.stringify({
+        message: {
+          content: JSON.stringify(
+            sent.format.properties.points
+              ? { about: 'Nothing.', points: [] }
+              : { segments: [] }
+          ),
+        },
+      })
+    })
+    const words = Array.from({ length: 60 }, (_, k) => `word${k}`).join(' ')
+    const { backend, say } = core(meeting(), {
+      ollamaChat,
+      cleanTranscript: async () => {
+        order.push('clean')
+        return { meeting_id: 'm_1', lines: 1, changed: 0 }
+      },
+      getSegments: async () => [segment('s_1', 0, words)],
+      listModels: async () =>
+        FIXTURE_MODELS.map(model => ({ ...model, installed: true })),
+    })
+    usePrefs.setState({ secondReading: true })
+    const { session } = await open(backend, true)
+    say.segment(segment('s_1', 0, words))
+    say.state({
+      meeting_id: 'm_1',
+      state: 'stopped',
+      elapsed_ms: 6_000,
+      transcribing: true,
+    })
+
+    // Said at once, so the written summary waits for it.
+    expect(session.getState().reading).toEqual({ done: 0, of: 0 })
+    await vi.waitFor(() => expect(session.getState().reading).toBeNull())
+    expect(order).toEqual(['clean', 'read'])
+  })
+
+  it('after Stop, a meeting where nothing was said holds nothing up', async () => {
+    const ollamaChat = vi.fn(async () =>
+      JSON.stringify({ message: { content: '{"segments":[]}' } })
+    )
+    const { backend, say } = core(meeting(), { ollamaChat })
+    usePrefs.setState({ secondReading: true })
+    const { session } = await open(backend, true)
+    say.state({
+      meeting_id: 'm_1',
+      state: 'stopped',
+      elapsed_ms: 6_000,
+      transcribing: true,
+    })
+    await vi.waitFor(() => expect(session.getState().reading).toBeNull())
+    expect(ollamaChat).not.toHaveBeenCalled()
+  })
+
+  it('after Stop, reads nothing unless the host asked for it in Settings', async () => {
+    const ollamaChat = vi.fn(async () =>
+      JSON.stringify({ message: { content: '{"segments":[]}' } })
+    )
+    const { backend, say } = core(meeting(), { ollamaChat })
+    const { session } = await open(backend, true)
+    say.state({
+      meeting_id: 'm_1',
+      state: 'stopped',
+      elapsed_ms: 6_000,
+      transcribing: true,
+    })
+    expect(session.getState().reading).toBeNull()
   })
 
   it('writes a finished meeting’s notes again, keeping what the host added', async () => {

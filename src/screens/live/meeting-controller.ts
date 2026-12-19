@@ -1,6 +1,6 @@
 import { ulid } from 'ulid'
 import { clearNotes } from '@/engine/actions'
-import { OutcomeReader } from '@/engine/outcomes'
+import { readMeeting } from '@/engine/outcomes'
 import { RowAdapter } from '@/engine/persist'
 import cardsPrompt from '@/engine/prompts/structurer-cards.md?raw'
 import { createOllamaProvider } from '@/engine/providers/ollama'
@@ -129,7 +129,7 @@ export async function openMeeting(
 
   // The structurer builds the map from what is said, on the Ollama of this
   // PC. Its requests go through the core (backend.ollamaChat).
-  const noteTaker = (reader: OutcomeReader) =>
+  const noteTaker = () =>
     new Structurer({
       store,
       provider: createOllamaProvider(
@@ -141,26 +141,9 @@ export async function openMeeting(
       log: (message, context) => logger.info(message, context),
       // A run that failed keeps its lines for the next one, so the map
       // catches up by itself; until then the host is told it is behind.
-      onRun: run => {
-        session.setState({ notesOff: run.error !== undefined })
-        // Only where the host asked for it in Settings: a reader that is
-        // never told what was noted has nothing to read.
-        if (prefs.secondReading && run.error === undefined) {
-          reader.noted(run.segmentIds)
-        }
-      },
+      onRun: run => session.setState({ notesOff: run.error !== undefined }),
     })
-  // The second reading: the lines the note-taker has been through, asked
-  // one thing only, what was decided and who will do what (outcomes.ts).
-  // The same model on this PC, so nothing more leaves it.
-  const secondReading = () =>
-    new OutcomeReader({
-      store,
-      transport: body => backend.ollamaChat(body),
-      log: (message, context) => logger.info(message, context),
-    })
-  const reader = secondReading()
-  const structurer = noteTaker(reader)
+  const structurer = noteTaker()
 
   // The note-taker reads a name where the meeting's own facts give one
   // ("Room" cannot own an action); the transcript keeps the core's label.
@@ -175,9 +158,39 @@ export async function openMeeting(
     session.setState(state => ({
       segments: withSegment(state.segments, segment),
     }))
-    const line = withName(segment)
-    reader.heard(line)
-    structurer.segmentFinal(line)
+    structurer.segmentFinal(withName(segment))
+  }
+
+  // The second reading (engine/outcomes.ts): once a meeting is over, the
+  // model on this PC goes through its transcript again for one thing only,
+  // what was decided and who will do what, and adds those to the map. The
+  // larger model where it is pulled; nothing leaves this PC.
+  const gone = new AbortController()
+  const readForOutcomes = async () => {
+    const lines = session.getState().segments
+    if (lines.length === 0) {
+      // Nothing was said: whatever was waiting on this goes ahead.
+      session.setState({ reading: null })
+      return
+    }
+    session.setState({ reading: { done: 0, of: 0 } })
+    try {
+      await readMeeting({
+        store,
+        transport: body => backend.ollamaChat(body),
+        segments: lines.map(withName),
+        signal: gone.signal,
+        log: (message, context) => logger.info(message, context),
+        onProgress: (done, of) => session.setState({ reading: { done, of } }),
+      })
+    } finally {
+      session.setState({ reading: null })
+    }
+  }
+  const findOutcomes = async () => {
+    const now = session.getState()
+    if (!now.review || now.reading || now.rebuilding || now.cleaning) return
+    await readForOutcomes()
   }
 
   // A finished meeting's notes, written again by the note-taker as it is
@@ -185,27 +198,25 @@ export async function openMeeting(
   // it: each run gets one trigger's lines and the next waits for it.
   const rebuild = async () => {
     const now = session.getState()
-    if (now.rebuilding || !now.review || now.segments.length === 0) return
+    if (now.rebuilding || now.reading || !now.review) return
+    if (now.segments.length === 0) return
     const lines = [...now.segments]
     clearNotes(store)
-    const again = secondReading()
-    const fresh = noteTaker(again)
+    const fresh = noteTaker()
     session.setState({ rebuilding: { done: 0, of: lines.length } })
     try {
       for (const [index, segment] of lines.entries()) {
-        const line = withName(segment)
-        again.heard(line)
-        fresh.segmentFinal(line)
+        fresh.segmentFinal(withName(segment))
         await fresh.idle()
         session.setState({ rebuilding: { done: index + 1, of: lines.length } })
       }
       fresh.end()
       await fresh.idle()
-      again.end()
-      await again.idle()
     } finally {
       session.setState({ rebuilding: null })
     }
+    // New notes, and where the host asked for it, what was decided in them.
+    if (prefs.secondReading) await readForOutcomes()
   }
 
   // The transcript heard again by the clean-up model (session/cleanup.rs in
@@ -241,6 +252,28 @@ export async function openMeeting(
     )
   }
 
+  const afterStop = () => {
+    const reads = prefs.secondReading
+    // Said now, so the summary does not start in the gap after the clean-up.
+    if (reads) session.setState({ reading: { done: 0, of: 0 } })
+    void (async () => {
+      await cleanTranscript().catch((error: unknown) =>
+        logger.error('the transcript could not be cleaned up', {
+          reason: reasonOf(error),
+        })
+      )
+      if (!reads) return
+      // The last lines' notes first: a decision goes beside them.
+      await structurer.idle()
+      await readForOutcomes()
+    })().catch((error: unknown) => {
+      session.setState({ reading: null })
+      logger.error('the meeting could not be read for decisions', {
+        reason: reasonOf(error),
+      })
+    })
+  }
+
   const stops = [
     backend.onSegment(segment => {
       if (mine(segment.meeting_id)) heard(segment)
@@ -259,14 +292,11 @@ export async function openMeeting(
         modelMissing: next.transcribing || stopped ? false : state.modelMissing,
         micLost: stopped ? false : state.micLost,
       }))
-      if (stopped) {
-        structurer.end()
-        // What is left to read is read once the notes of it are written.
-        void structurer.idle().then(() => reader.end())
-      } else structurer.clock(next.elapsed_ms)
+      if (stopped) structurer.end()
+      else structurer.clock(next.elapsed_ms)
       // The meeting is over: clean its transcript up while the host reads
-      // the end screen. The summary waits for it.
-      if (justStopped) cleanQuietly()
+      // the end screen, then read it for decisions. The summary waits.
+      if (justStopped) afterStop()
     }),
     backend.onLevels(levels => {
       const rms = (id: string) =>
@@ -416,6 +446,13 @@ export async function openMeeting(
     },
     showMap: () => session.setState({ view: 'map' }),
     cleanTranscript: cleanQuietly,
+    findOutcomes: () => {
+      findOutcomes().catch((error: unknown) =>
+        logger.error('the meeting could not be read for decisions', {
+          reason: reasonOf(error),
+        })
+      )
+    },
     rebuild: () => {
       rebuild().catch((error: unknown) =>
         logger.error('the notes could not be rebuilt', {
@@ -437,6 +474,7 @@ export async function openMeeting(
     session,
     actions,
     dispose: () => {
+      gone.abort()
       clearTimeout(resumeTimer)
       for (const stop of stops) stop()
     },

@@ -123,10 +123,11 @@ function Audio() {
             Look for decisions and who owes what
           </span>
           <span className="block text-meta text-text-muted">
-            A trial. Every few minutes the model on this PC reads the last
-            stretch again and adds decision and action cards to the map, with an
-            owner where one was named. On recorded meetings about half of what
-            it added was right, so check its cards; delete the wrong ones.
+            A trial. After Stop, the larger model on this PC reads the whole
+            meeting again and adds decision and action cards to the map, with an
+            owner where one was named. It takes a few minutes and the written
+            summary waits for it. Check its cards: it gets some wrong. In a
+            finished meeting, &ldquo;Find decisions&rdquo; does the same.
           </span>
         </span>
       </label>

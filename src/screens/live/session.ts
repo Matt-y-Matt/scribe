@@ -56,6 +56,11 @@ export interface SessionState {
   lastTimeDone: readonly string[]
   /** The notes of a finished meeting being written again: lines read so far. */
   rebuilding: { done: number; of: number } | null
+  /**
+   * A finished meeting being read again for decisions and who owes what:
+   * readings done, of how many. `of` is 0 while it waits its turn.
+   */
+  reading: { done: number; of: number } | null
   /** The clean-up speech model is on this PC. */
   cleanupModel: boolean
   /** The transcript has been cleaned up by it. */
@@ -111,6 +116,11 @@ export interface SessionActions {
    */
   rebuild(): void
   /**
+   * A finished meeting: have the model read the transcript for what was
+   * decided and who will do what, and add those to the map. Adds only.
+   */
+  findOutcomes(): void
+  /**
    * A finished meeting: hear the transcript again with the clean-up model,
    * which hears whole sentences better than the live one.
    */
@@ -144,6 +154,7 @@ export const emptySession = (
   lastTime: [],
   lastTimeDone: [],
   rebuilding: null,
+  reading: null,
   cleanupModel: false,
   cleaned: false,
   cleaning: null,
@@ -203,5 +214,6 @@ export const idleActions: SessionActions = {
   showMap: noop,
   leave: noop,
   rebuild: noop,
+  findOutcomes: noop,
   cleanTranscript: noop,
 }

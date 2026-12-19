@@ -49,6 +49,7 @@ export function EndScreen({
   const segments = useStore(session, live => live.segments)
   const loopback = useStore(session, live => live.loopback)
   const cleaning = useStore(session, live => live.cleaning)
+  const reading = useStore(session, live => live.reading)
   const cleanup = useCleanupProgress(meetingId)
   const [readingBack, setReadingBack] = useState(false)
   /** Where the transcript file went, or that it could not be written. */
@@ -235,6 +236,7 @@ export function EndScreen({
                     startedAtMs: cleanup?.startedAtMs,
                   }
                 }
+                reading={reading}
                 initial={saved.data}
                 ask={body => backend.ollamaChat(body)}
                 saveAs={(fileName, text) => backend.saveTextAs(fileName, text)}

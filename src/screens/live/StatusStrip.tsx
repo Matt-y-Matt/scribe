@@ -261,6 +261,7 @@ function Rebuild() {
   const rebuilding = useStore(session, store => store.rebuilding)
   const lines = useStore(session, store => store.segments.length)
   const cleaning = useStore(session, store => store.cleaning !== null)
+  const reading = useStore(session, store => store.reading !== null)
   const [asking, setAsking] = useState(false)
 
   if (rebuilding) {
@@ -293,15 +294,54 @@ function Rebuild() {
     <Button
       variant="outline"
       size="sm"
-      disabled={lines === 0 || cleaning}
+      disabled={lines === 0 || cleaning || reading}
       title={
-        cleaning
-          ? 'Once the transcript is cleaned up'
+        cleaning || reading
+          ? 'Once the transcript is cleaned up and read'
           : "Have the model on this PC write this meeting's notes again from the transcript"
       }
       onClick={() => setAsking(true)}
     >
       Rebuild notes
+    </Button>
+  )
+}
+
+/**
+ * A finished meeting read again for what was decided and who owes what.
+ * It only adds cards, so it does not ask first.
+ */
+function FindDecisions() {
+  const { session, actions } = useLive()
+  const reading = useStore(session, store => store.reading)
+  const lines = useStore(session, store => store.segments.length)
+  const busy = useStore(
+    session,
+    store => store.cleaning !== null || store.rebuilding !== null
+  )
+
+  if (reading) {
+    return (
+      <span role="status" className="text-secondary text-text-muted">
+        {reading.of > 0
+          ? `Looking for decisions: part ${Math.min(reading.done + 1, reading.of)} of ${reading.of}`
+          : 'Looking for decisions next'}
+      </span>
+    )
+  }
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={lines === 0 || busy}
+      title={
+        busy
+          ? 'Once the transcript and the notes are ready'
+          : 'Have the model on this PC read the transcript again for what was decided and who owes what, and add those to the map. It takes a few minutes.'
+      }
+      onClick={actions.findOutcomes}
+    >
+      Find decisions
     </Button>
   )
 }
@@ -336,6 +376,7 @@ export function StatusStrip() {
       )}
       {review && <Cleanup />}
       {review && <Rebuild />}
+      {review && <FindDecisions />}
 
       <nav
         aria-label="Agenda"

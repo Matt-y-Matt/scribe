@@ -6,9 +6,9 @@ import { applyOps } from './apply'
 import { cardsIn, topicsUnder, type Card } from './model'
 import {
   applyOutcomes,
-  OutcomeReader,
   outcomesMessage,
   outcomesOf,
+  readMeeting,
   type Outcomes,
 } from './outcomes'
 import type { OllamaTransport } from './providers/ollama'
@@ -418,132 +418,149 @@ const line = (index: number, text = WORDS): SegmentFinal => ({
   text: `${text} ${index}`,
   confidence: 0.9,
 })
+const lines = (count: number) =>
+  Array.from({ length: count }, (_, index) => line(index))
 
-/** A model that gives each request the next reply; an Error is thrown. */
-function model(replies: unknown[]) {
-  const requests: string[] = []
+const NOTHING = { about: 'Nothing was settled.', points: [] }
+
+/** A model on this PC: asked by name, it answers or it is not there. */
+function ollama(answer: (model: string, asked: number) => unknown) {
+  const requests: { model: string; user: string }[] = []
   const transport: OllamaTransport = async body => {
-    const sent = JSON.parse(body) as { messages: { content: string }[] }
-    requests.push(sent.messages[1]?.content ?? '')
-    const reply = replies[Math.min(requests.length, replies.length) - 1]
+    const sent = JSON.parse(body) as {
+      model: string
+      messages: { content: string }[]
+    }
+    requests.push({ model: sent.model, user: sent.messages[1]?.content ?? '' })
+    const reply = answer(sent.model, requests.length)
     if (reply instanceof Error) throw reply
     return JSON.stringify({ message: { content: JSON.stringify(reply) } })
   }
   return { transport, requests }
 }
 
-const NOTHING = { about: 'Nothing was settled.', points: [] }
-
-describe('OutcomeReader', () => {
-  const hear = (reader: OutcomeReader, from: number, to: number) => {
-    const lines = Array.from({ length: to - from }, (_, at) => line(from + at))
-    lines.forEach(each => reader.heard(each))
-    return lines.map(each => each.id)
-  }
-
-  it('reads once the note-taker has been through enough lines', async () => {
+describe('readMeeting', () => {
+  it('reads the whole meeting a few minutes at a time', async () => {
     const { store } = board()
-    const { transport, requests } = model([NOTHING])
-    const reader = new OutcomeReader({ store, transport, words: 100 })
+    const { transport, requests } = ollama(() => NOTHING)
+    const progress: [number, number][] = []
+    const records = await readMeeting({
+      store,
+      transport,
+      segments: lines(18),
+      words: 100,
+      onProgress: (done, of) => progress.push([done, of]),
+    })
 
-    // Heard, not yet noted: nothing to read.
-    const first = hear(reader, 0, 5)
-    await reader.idle()
-    expect(requests).toHaveLength(0)
-
-    reader.noted(first)
-    await reader.idle()
-    expect(requests).toHaveLength(0)
-
-    reader.noted(hear(reader, 5, 9))
-    await reader.idle()
-    expect(requests).toHaveLength(1)
-    expect(requests[0]).toContain('[L1] Matt: we went through')
-    expect(reader.readings).toEqual([
-      { index: 0, lines: 9, decisions: 0, actions: 0, owned: 0 },
-    ])
+    const parts = records.length
+    expect(parts).toBeGreaterThan(1)
+    expect(requests).toHaveLength(parts)
+    // Every line once, in order, and each part told what came just before.
+    expect(records.reduce((sum, record) => sum + record.lines, 0)).toBe(18)
+    expect(requests[0]?.user).toContain('[L1] Matt: we went through')
+    expect(requests[0]?.user).not.toContain('JUST BEFORE THESE LINES')
+    expect(requests[1]?.user).toContain('JUST BEFORE THESE LINES')
+    expect(progress[0]).toEqual([0, parts])
+    expect(progress.at(-1)).toEqual([parts, parts])
+    expect(records.every(record => record.error === undefined)).toBe(true)
   })
 
-  it('reads what is left when the meeting ends, if it is worth it', async () => {
+  it('asks the larger model, as the written summary does', async () => {
     const { store } = board()
-    const { transport, requests } = model([NOTHING])
+    const { transport, requests } = ollama(() => NOTHING)
+    const records = await readMeeting({ store, transport, segments: lines(6) })
+    expect(requests.map(request => request.model)).toEqual(['qwen3.5:9b'])
+    expect(records[0]?.model).toBe('qwen3.5:9b')
+  })
 
-    const short = new OutcomeReader({ store, transport })
-    short.noted(hear(short, 0, 2))
-    short.end()
-    await short.idle()
-    expect(requests).toHaveLength(0)
+  it('asks a model that is not there once, then the next for the rest', async () => {
+    const { store } = board()
+    const { transport, requests } = ollama(model =>
+      model === 'large' ? new Error('model not found') : NOTHING
+    )
+    const records = await readMeeting({
+      store,
+      transport,
+      segments: lines(18),
+      words: 100,
+      models: ['large', 'small'],
+    })
+    expect(requests.map(request => request.model)).toEqual([
+      'large',
+      ...records.map(() => 'small'),
+    ])
+    expect(records.every(record => record.model === 'small')).toBe(true)
+    expect(records.every(record => record.error === undefined)).toBe(true)
+  })
 
-    const reader = new OutcomeReader({ store, transport })
-    reader.noted(hear(reader, 0, 5))
-    reader.end()
-    await reader.idle()
-    expect(requests).toHaveLength(1)
+  it('stops when nothing on this PC answers', async () => {
+    const { store } = board()
+    const { transport, requests } = ollama(
+      () => new Error('ollama is not running')
+    )
+    const logged: Record<string, unknown>[] = []
+    const cards = Object.keys(store.getState().cards).length
+    const records = await readMeeting({
+      store,
+      transport,
+      segments: lines(18),
+      words: 100,
+      models: ['large', 'small'],
+      log: (_message, context) => logged.push(context),
+    })
+
+    // One part, each model once: the rest would only wait as long.
+    expect(requests).toHaveLength(2)
+    expect(records).toHaveLength(1)
+    expect(records[0]?.error).toBe('ollama is not running')
+    expect(logged).toEqual([
+      { reading: 0, of: expect.any(Number), error: 'ollama is not running' },
+    ])
+    expect(Object.keys(store.getState().cards)).toHaveLength(cards)
   })
 
   it('puts what it finds on the map', async () => {
     const { store, banner } = board()
     const said = 'go with the marsh road shop for the banner at sixty'
-    const { transport } = model([
-      {
-        about: 'The banner.',
-        points: [
-          point(
-            'L2',
-            'decision',
-            'go with the marsh road shop',
-            'Print the banner at the Marsh Road shop for sixty.'
-          ),
-        ],
-      },
-    ])
-    const seen: number[] = []
-    const reader = new OutcomeReader({
+    const { transport } = ollama(() => ({
+      about: 'The banner.',
+      points: [
+        point(
+          'L2',
+          'decision',
+          'go with the marsh road shop',
+          'Print the banner at the Marsh Road shop for sixty.'
+        ),
+      ],
+    }))
+    const records = await readMeeting({
       store,
       transport,
-      onRead: record => seen.push(record.decisions),
+      segments: [line(0), line(1, said), line(2), line(3), line(4)],
     })
-    const lines = [line(0), line(1, said), line(2), line(3), line(4)]
-    lines.forEach(each => reader.heard(each))
-    reader.noted(lines.map(each => each.id))
-    reader.end()
-    await reader.idle()
 
-    expect(seen).toEqual([1])
+    expect(records).toMatchObject([{ decisions: 1, actions: 0, owned: 0 }])
     expect(cardsOf(store, 'decision')[0]).toMatchObject({
       topic_id: banner.id,
       segment_ids: [id(1)],
     })
   })
 
-  it('tries a reading twice, then lets its lines go', async () => {
+  it('reads no further once the host has left', async () => {
     const { store } = board()
-    const { transport, requests } = model([
-      new Error('ollama is not running'),
-      new Error('ollama is not running'),
-      NOTHING,
-    ])
-    const logged: Record<string, unknown>[] = []
-    const reader = new OutcomeReader({
+    const gone = new AbortController()
+    const { transport, requests } = ollama(() => {
+      gone.abort()
+      return NOTHING
+    })
+    const records = await readMeeting({
       store,
       transport,
+      segments: lines(18),
       words: 100,
-      log: (_message, context) => logged.push(context),
+      signal: gone.signal,
     })
-    const cards = Object.keys(store.getState().cards).length
-
-    reader.noted(hear(reader, 0, 9))
-    await reader.idle()
-    expect(requests).toHaveLength(2)
-    expect(reader.readings[0]?.error).toBe('ollama is not running')
-    expect(logged).toEqual([{ reading: 0, error: 'ollama is not running' }])
-    expect(Object.keys(store.getState().cards)).toHaveLength(cards)
-
-    // The next stretch is read as usual, and not the lost one again.
-    reader.noted(hear(reader, 9, 18))
-    await reader.idle()
-    expect(requests).toHaveLength(3)
-    expect(requests[2]).not.toContain(`${WORDS} 0`)
-    expect(reader.readings[1]?.error).toBeUndefined()
+    expect(requests).toHaveLength(1)
+    expect(records).toHaveLength(1)
   })
 })

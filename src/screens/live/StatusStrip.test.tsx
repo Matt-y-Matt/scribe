@@ -162,6 +162,39 @@ describe('StatusStrip', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
   })
 
+  it('offers to find the decisions of a finished meeting, and says how far it is', () => {
+    const findOutcomes = vi.fn()
+    const { session, actions } = fixtureSession({
+      until: 's010',
+      mode: 'review',
+    })
+    render(
+      <LiveHarness
+        store={fixtureStore({ until: 's010' })}
+        session={session}
+        actions={{ ...actions, findOutcomes }}
+        onFocusHeader={() => undefined}
+      >
+        <StatusStrip />
+      </LiveHarness>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Find decisions' }))
+    expect(findOutcomes).toHaveBeenCalledTimes(1)
+
+    // Waiting its turn behind the transcript clean-up, then under way.
+    act(() => session.setState({ reading: { done: 0, of: 0 } }))
+    expect(screen.getByText('Looking for decisions next')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Find decisions' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Rebuild notes' })).toBeDisabled()
+    act(() => session.setState({ reading: { done: 2, of: 7 } }))
+    expect(screen.getByText('Looking for decisions: part 3 of 7')).toBeVisible()
+  })
+
+  it('does not offer it while a meeting is running', () => {
+    show()
+    expect(screen.queryByRole('button', { name: 'Find decisions' })).toBeNull()
+  })
+
   it('says NOT RECORDING when there is no microphone', () => {
     show('no-mic')
     expect(indicator()).toHaveTextContent('NOT RECORDING')
