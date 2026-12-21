@@ -92,6 +92,12 @@ export interface Meeting {
   title: string
   mode: 'group' | 'solo'
   participants: readonly string[]
+  /**
+   * The person at this PC, by name, where the app knows it (engine/speakers.ts:
+   * a call, with "Your name" filled in in Settings). They can own an action
+   * without being on the list.
+   */
+  host?: string
 }
 
 /** One immutable snapshot of a meeting's map. */

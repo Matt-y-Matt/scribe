@@ -1,10 +1,17 @@
 import { headersOf, type MapState } from '@/engine/model'
-import { meetingTurns, named, speakerNames } from '@/engine/speakers'
+import {
+  hostOf,
+  listedOf,
+  meetingTurns,
+  named,
+  speakerNames,
+} from '@/engine/speakers'
 import { wrapUpOf, type SummaryMeta } from '@/engine/summary'
 import type { Noted } from '@/engine/written-summary'
 import type { CardRow, MapRows, MeetingInfo, SegmentFinal } from '@/ipc'
 import type { Backend } from './backend'
 import { writeSummaryInBackground, type SummaryRequest } from './jobs'
+import { currentPrefs } from './prefs'
 
 // What a meeting gives to take away: its transcript as plain text and its
 // summary as Markdown, as files the host saves where they like; and the
@@ -21,12 +28,18 @@ const clock = (ms: number) => {
 }
 
 /** The summary's heading facts: title, the day it was held, the people. */
-export function metaOf(meeting: MeetingInfo): SummaryMeta {
+export function metaOf(
+  meeting: MeetingInfo,
+  /** "Your name" from Settings; empty when not given. */
+  me: string
+): SummaryMeta {
   const started = meeting.started_at_ms ?? meeting.created_at_ms
+  const host = hostOf(meeting.participants, meeting.loopback, me)
   return {
     title: meeting.title,
     date: dayOf.format(started),
-    participants: meeting.participants,
+    participants: listedOf({ participants: meeting.participants, host }),
+    host,
   }
 }
 
@@ -49,7 +62,7 @@ export function transcriptText(
   segments: readonly SegmentFinal[],
   loopback: boolean
 ): string {
-  const names = speakerNames(meta.participants, loopback)
+  const names = speakerNames(meta.participants, loopback, meta.host)
   const head = [
     meta.title,
     [meta.date, meta.participants.join(', ')].filter(Boolean).join(' · '),
@@ -118,13 +131,14 @@ export async function writeSummaryOf(
     backend.getSegments(meeting.id),
     backend.mapLoad(meeting.id),
   ])
+  const me = currentPrefs().myName
   const request: SummaryRequest = {
     meetingId: meeting.id,
     turns: meetingTurns(
       segments,
-      speakerNames(meeting.participants, meeting.loopback)
+      speakerNames(meeting.participants, meeting.loopback, me)
     ),
-    meta: metaOf(meeting),
+    meta: metaOf(meeting, me),
     agenda: meeting.agenda,
     noted: () => notedOf(rows),
   }

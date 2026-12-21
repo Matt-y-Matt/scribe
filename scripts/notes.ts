@@ -1,5 +1,5 @@
 // `pnpm notes <transcript.jsonl> [--title <t>] [--people a,b] [--agenda x,y]
-//   [--loopback] [--live] [--summary] [--outcomes [--trace]] [--model <id>]
+//   [--loopback] [--me <name>] [--live] [--summary] [--outcomes [--trace]] [--model <id>]
 //   [--ctx <tokens>]`
 //
 // Runs a transcript through what a meeting runs it through, on the Ollama of
@@ -33,7 +33,7 @@ import {
   readMeeting,
   readOutcomes,
 } from '../src/engine/outcomes'
-import { named, speakerNames } from '../src/engine/speakers'
+import { hostOf, listedOf, named, speakerNames } from '../src/engine/speakers'
 import { toTurns } from '../src/engine/turns'
 import {
   renderWritten,
@@ -55,6 +55,8 @@ const { values, positionals } = parseArgs({
   options: {
     title: { type: 'string', default: 'Meeting' },
     people: { type: 'string', default: '' },
+    // "Your name" in Settings: on a call, who the microphone is.
+    me: { type: 'string', default: '' },
     agenda: { type: 'string', default: '' },
     /** The transcript is a call: the first person is at this PC. */
     loopback: { type: 'boolean', default: false },
@@ -88,14 +90,17 @@ const meta: FixtureMeta = {
   mode: 'group',
   agenda: list(values.agenda),
   participants: list(values.people),
+  host: hostOf(list(values.people), values.loopback, values.me),
 }
+// The people a reader that takes names from the talk is given.
+const listed = listedOf(meta)
 
 const model = values.model ?? OLLAMA_MODEL
 const models = await ollamaModels()
 if (models === null) fail(`Ollama does not answer at ${OLLAMA_URL}.`)
 if (!models.includes(model)) fail(`Ollama has no model "${model}".`)
 
-const names = speakerNames(meta.participants, values.loopback)
+const names = speakerNames(meta.participants, values.loopback, values.me)
 const rows = parseFixtureJsonl(readFileSync(path, 'utf8')).map(row => ({
   ...row,
   // Named the way the app names them before a model reads the line.
@@ -143,7 +148,8 @@ if (values.outcomes) {
   for (const [index, stretch] of stretches.entries()) {
     const at = performance.now()
     const found = await readOutcomes(chat, stretch, {
-      participants: meta.participants,
+      participants: listed,
+      host: meta.host,
       before: stretches[index - 1]?.slice(-3),
       model,
       onReply: reply => {
@@ -244,7 +250,7 @@ if (values.summary || both) {
   const started = performance.now()
   const written = await writeMeetingSummary(chat, turns, {
     title: meta.title,
-    participants: meta.participants,
+    participants: listed,
     agenda: meta.agenda,
     model,
     contextTokens: values.ctx ? Number(values.ctx) : undefined,
@@ -257,7 +263,7 @@ if (values.summary || both) {
   console.log(
     renderWritten(written, {
       title: meta.title,
-      participants: meta.participants,
+      participants: listed,
     })
   )
   console.log(`  ${seconds(started)}`)

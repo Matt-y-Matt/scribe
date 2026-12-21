@@ -50,6 +50,7 @@ export function storeForFixture(
       title: meta.title,
       mode: meta.mode,
       participants: meta.participants,
+      host: meta.host,
     },
     agenda: meta.agenda,
     ids,

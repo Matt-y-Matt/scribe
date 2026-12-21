@@ -2,6 +2,7 @@ import { Pin } from 'lucide-react'
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { editCard, scheduleTopic } from '@/engine/actions'
 import { cardsIn, type Card, type MapState } from '@/engine/model'
+import { ownersOf } from '@/engine/speakers'
 import type { MapStore } from '@/engine/store'
 import type { WrapUp } from '@/engine/summary'
 import { cn } from '@/lib/utils'
@@ -247,7 +248,7 @@ export function ConfirmLists({
   onPlay: (t0Ms: number, t1Ms: number) => void
 }) {
   const owners = useId()
-  const names = new Set(state.meeting.participants)
+  const names = new Set(ownersOf(state.meeting))
   for (const card of wrap.actions) if (card.owner) names.add(card.owner)
   const topicOf = (card: Card) => state.topics[card.topic_id]?.title ?? ''
   const unowned = wrap.actions.filter(

@@ -222,6 +222,44 @@ Matt asked for a place to take a meeting and ask AI about it ("for kang meeting,
 - **Checked:** a scripted MCP client (Node, over the real stdin and stdout of the built `scribe-mcp.exe`) ran against a copy of this PC's database: handshake, the seven tools listed, a refusal with the switch off, 8 meetings listed in 8 ms, a 30-minute transcript read as 317 paragraphs in 15 ms, a search, two tasks added, one ticked, and the rows in SQLite as the app expects them. The Settings tab was looked at under `vite dev`.
 - **Not checked:** Claude Desktop itself has not been pointed at it. "Add Scribe to Claude" was not pressed on this PC, since it changes Claude's settings and that is Matt's to do. ChatGPT's app cannot start a local program, so it cannot use this; that would need the server reachable over HTTPS, which was not built.
 
+## "Your name": the microphone on a call is a person (2026-12-21)
+
+First on the "next" list of the section below; Matt said to add it. Settings, Audio has a "Your name" field. Empty, nothing changes.
+
+**Why.** On a copy of the real database, all four long meetings were calls (system audio recorded) and three of them listed nobody, so every line was `Room` or `System audio` and nobody could own anything: the note-taker's owner list was empty, and the second reading and the summary could only use a name that was said aloud. The old rule for a call also took the first person on the list to be the one at this PC, which is wrong whenever the host lists only who they are meeting.
+
+**Built.**
+
+- `prefs.myName`, a text field under "Also record what this PC plays". Kept in this PC's settings; it goes where the transcript goes.
+- `speakerNames(participants, loopback, me)`: on a call the microphone is that name, spelled as the meeting's list spells it when it is there (the owner match, Jaro-Winkler 0.8); one other person on the list is the system audio. A room is left as `Room`. The transcript on screen and in the database is not touched; the saved transcript file and what the models read carry the name.
+- `Meeting.host` in the store, set only for a call with a name given. `ownersOf` (list plus host) feeds the note-taker's owner enum, the owner match on apply and the owner pickers. `listedOf` is the same when somebody is listed and empty when nobody is: the summary and the second reading take names from the talk in that case, and a list of one would have stopped anyone else owning anything.
+- `givenToHost`: the host is given an action only where the cited line gives it to them (below).
+- `pnpm notes … --loopback --me <name>` replays a transcript with it.
+
+**What two real calls gave** (16 and 19 minutes, nobody listed, note-taker on the 4B then the reading on the 9B; counts and my reading of each owner against the lines it cites, nothing of the meetings is in the repo).
+
+| | Actions | Given to the host | Rightly | Someone else's | Nobody took it on | Other owners |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before the setting (2026-12-19, 16 min only) | 7 | 0 | — | — | — | 1, right |
+| Name set, no check: 16 min | 6 | 5 | 2 | 2 | 1 | 0 |
+| Name set, no check: 19 min | 7 | 5 | 3 | 0 | 2 | 0 |
+| Name set, with the check: 16 min | 5 | 2 | 2 | 0 | 0 | 1, right |
+| Name set, with the check: 19 min | 7 | 3 | 3 | 0 | 0 | 0 |
+
+Told who the microphone is, both models hand that person what they only talk about: a task they put to the other side, something a third person "needs to" do, a "we need" nobody picks up, a remark with no task in it. Half of the ten were wrong. The check is not a prompt change (the 4B's filing breaks on those): it reads the cited line. The host's own line has to take the task on in so many words; someone else's line has to say "you" (not "you know") or the host's name. All five right ones passed it and all five wrong ones failed it. Ten actions on two calls is a small sample, and the wording list is English.
+
+The written summary was run once with the name set (16 minutes, 9B): 2 action items, both with the right owner, one of them the host. It has no check of its own, because its action items are not tied to a line.
+
+**Known gaps.**
+
+- A card the check takes the owner from keeps its text, and the task may still be a non-task; the reading's own error rate (section below) is unchanged.
+- The check knows "I'll", "I will", "I can", "let me" and a few more. "Sure, will do" after a request passes only because the request says "you"; a bare "on it" two lines later does not.
+- A call taken by several people around one PC: everything the microphone hears is the one name.
+- The MCP server still gives an assistant the transcript with `Room` and `System audio`; it reads the database, not the settings.
+- The 31-minute meeting (two people listed) and the three-hour one were not re-run with the name set.
+
+**Not verified.** Nothing ran inside the Tauri window. The Settings field was looked at in the screenshot (`settings-audio`), typed into only in vitest.
+
 ## Decisions and owners: the second reading (2026-12-19)
 
 The third of the board proposals of 2026-12-16; Matt chose it after the open list. Built, tested on his four real meetings, and shipped **switched off**, because on those meetings the model that can follow a meeting is right about half the time. The same afternoon Matt said to move it after Stop, where the larger model has the time; that is how it stands now, and the live reader is gone.

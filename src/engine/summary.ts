@@ -68,6 +68,8 @@ export interface SummaryMeta {
   /** The day of the meeting, already written out. */
   date?: string
   participants: readonly string[]
+  /** The person at this PC, where the app knows (engine/speakers.ts). */
+  host?: string
 }
 
 const pad = (value: number) => String(value).padStart(2, '0')

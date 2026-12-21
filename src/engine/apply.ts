@@ -12,6 +12,7 @@ import {
   type Topic,
 } from './model'
 import { matchOwner } from './owner'
+import { givenToHost, ownersOf } from './speakers'
 import type { MapStore } from './store'
 import { wordOverlap } from './turns'
 
@@ -103,7 +104,10 @@ export interface ApplyContext {
   /** Meeting clock, for rows that cite no segment. */
   tMs: number
   /** Every segment heard so far. An op may cite these and no others. */
-  segments: ReadonlyMap<string, { t0_ms: number }>
+  segments: ReadonlyMap<
+    string,
+    { t0_ms: number; speaker_label?: string; text?: string }
+  >
   /** Told about each dropped op. Never given transcript or card text. */
   log?: (message: string, context: Record<string, unknown>) => void
 }
@@ -272,9 +276,20 @@ export function applyOps(
         if (!topic) return 'unknown_topic'
 
         const isAction = op.kind === 'action'
-        const owner = isAction
-          ? matchOwner(op.owner, state().meeting.participants)
+        let owner = isAction
+          ? matchOwner(op.owner, ownersOf(state().meeting))
           : null
+        // The person at this PC owns only what the lines themselves give them.
+        const { host } = state().meeting
+        if (owner !== null && owner === host) {
+          const lines = cited.flatMap(id => {
+            const line = context.segments.get(id)
+            return line?.text !== undefined && line.speaker_label !== undefined
+              ? [{ speaker: line.speaker_label, text: line.text }]
+              : []
+          })
+          if (lines.length > 0 && !givenToHost(lines, host)) owner = null
+        }
 
         const topicId = topic.id
         const duplicate = Object.values(state().cards).some(

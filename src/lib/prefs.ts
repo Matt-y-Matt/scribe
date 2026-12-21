@@ -16,6 +16,12 @@ export interface Prefs {
    * asked for: it gets some wrong (docs/NOTES.md, 2026-12-19).
    */
   secondReading: boolean
+  /**
+   * The host's own name, so that on a call the microphone is a person and
+   * what they take on has an owner (engine/speakers.ts). Empty until given.
+   * It stays in this PC's settings and goes where the transcript goes.
+   */
+  myName: string
 }
 
 /** The local default (DECISIONS 2026-11-17). */
@@ -26,6 +32,7 @@ export const DEFAULT_PREFS: Prefs = {
   loopback: false,
   modelId: DEFAULT_MODEL_ID,
   secondReading: false,
+  myName: '',
 }
 
 const KEY = 'prefs'
@@ -45,13 +52,20 @@ export const usePrefs = create<PrefsStore>((set, get) => ({
   },
   change: patch => {
     set(patch)
-    const { microphone, loopback, modelId, secondReading } = get()
-    void setSetting(KEY, { microphone, loopback, modelId, secondReading })
+    const { microphone, loopback, modelId, secondReading, myName } = get()
+    void setSetting(KEY, {
+      microphone,
+      loopback,
+      modelId,
+      secondReading,
+      myName,
+    })
   },
 }))
 
 /** The saved choices as they are now, for code outside React. */
 export function currentPrefs(): Prefs {
-  const { microphone, loopback, modelId, secondReading } = usePrefs.getState()
-  return { microphone, loopback, modelId, secondReading }
+  const { microphone, loopback, modelId, secondReading, myName } =
+    usePrefs.getState()
+  return { microphone, loopback, modelId, secondReading, myName }
 }

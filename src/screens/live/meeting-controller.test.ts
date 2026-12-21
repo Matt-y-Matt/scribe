@@ -444,6 +444,144 @@ describe('openMeeting', () => {
     })
   })
 
+  it('on a call, takes the microphone to be the person Settings names', async () => {
+    usePrefs.setState({ myName: 'Matt' })
+    const notes: string[] = []
+    const readings: string[] = []
+    const owners: unknown[] = []
+    const ollamaChat = vi.fn(async (body: string) => {
+      const sent = JSON.parse(body) as {
+        format: {
+          properties: {
+            segments?: {
+              items: {
+                properties: {
+                  id: { enum: string[] }
+                  cards: {
+                    items: { properties: { owner: { enum: unknown[] } } }
+                  }
+                }
+              }
+            }
+          }
+        }
+        messages: { content: string }[]
+      }
+      const asked = sent.format.properties.segments?.items.properties
+      const said = sent.messages[1]?.content ?? ''
+      if (!asked) {
+        readings.push(said)
+        return JSON.stringify({
+          message: { content: JSON.stringify({ about: '', points: [] }) },
+        })
+      }
+      notes.push(said)
+      owners.push(...asked.cards.items.properties.owner.enum)
+      return JSON.stringify({
+        message: {
+          content: JSON.stringify({
+            segments: asked.id.enum.map(id => ({
+              id,
+              type: 'new',
+              header: 'OFF',
+              topic: 'Launch',
+              cards: [
+                {
+                  kind: 'action',
+                  owner: 'Matt',
+                  due_text: null,
+                  text: `Send the file for ${id}`,
+                },
+              ],
+            })),
+          }),
+        },
+      })
+    })
+    const { backend } = core(
+      // Started with "Start now": nobody is listed.
+      meeting({
+        agenda: [],
+        participants: [],
+        loopback: true,
+        started_at_ms: 1,
+        ended_at_ms: 2,
+        duration_ms: 90_000,
+      }),
+      {
+        ollamaChat,
+        getSegments: async () => [
+          segment('s_1', 0, 'I will send the file for the banner tonight'),
+          {
+            ...segment('s_2', 10_000, 'Good, then we can print on Monday'),
+            source: 'system',
+            speaker_label: 'System audio',
+          },
+        ],
+      }
+    )
+    const { store, actions, session } = await open(backend, false)
+
+    actions.rebuild()
+    await vi.waitFor(() => expect(session.getState().rebuilding).toBeNull())
+    // The note-taker reads the microphone as a person, who can owe something.
+    expect(notes.join('\n')).toContain('] Matt: I will send the file')
+    expect(notes.join('\n')).toContain('] System audio: Good, then we can')
+    expect(notes[0]).toContain('PARTICIPANTS: Matt')
+    expect(new Set(owners)).toEqual(new Set(['Matt', null]))
+    const owed = Object.values(store.getState().cards).filter(
+      card => card.kind === 'action'
+    )
+    // The model gave both lines' tasks to Matt. Only one line says so.
+    expect(owed.map(card => [card.segment_ids[0], card.owner]).sort()).toEqual([
+      ['s_1', 'Matt'],
+      ['s_2', null],
+    ])
+    // The list of people is still empty: that is the host's to fill in.
+    expect(store.getState().meeting.participants).toEqual([])
+
+    // The second reading takes names from the talk when nobody is listed, so
+    // one name from Settings must not become a list of one.
+    actions.findOutcomes()
+    await vi.waitFor(() => expect(session.getState().reading).toBeNull())
+    expect(readings[0]).toContain('PEOPLE: not listed')
+    expect(readings[0]).toContain('] Matt: I will send the file')
+  })
+
+  it('in a room, the name in Settings changes nothing', async () => {
+    usePrefs.setState({ myName: 'Matt' })
+    const notes: string[] = []
+    const ollamaChat = vi.fn(async (body: string) => {
+      const sent = JSON.parse(body) as { messages: { content: string }[] }
+      notes.push(sent.messages[1]?.content ?? '')
+      return JSON.stringify({
+        message: { content: JSON.stringify({ segments: [] }) },
+      })
+    })
+    const { backend } = core(
+      meeting({
+        agenda: [],
+        participants: [],
+        loopback: false,
+        started_at_ms: 1,
+        ended_at_ms: 2,
+        duration_ms: 90_000,
+      }),
+      {
+        ollamaChat,
+        getSegments: async () => [
+          segment('s_1', 0, 'I will send the file for the banner tonight'),
+        ],
+      }
+    )
+    const { store, actions, session } = await open(backend, false)
+
+    actions.rebuild()
+    await vi.waitFor(() => expect(session.getState().rebuilding).toBeNull())
+    expect(notes.join('\n')).toContain('] Room: I will send the file')
+    expect(store.getState().meeting.host).toBeUndefined()
+  })
+
   it('after Stop, reads the meeting once its transcript is cleaned up', async () => {
     const order: string[] = []
     const ollamaChat = vi.fn(async (body: string) => {

@@ -4,6 +4,7 @@ import { applyOps, type DroppedOp } from './apply'
 import { cardsIn, headersOf, type MapState } from './model'
 import type { StructurerInput, StructurerProvider } from './providers/types'
 import type { SegmentSink } from './replay/replay'
+import { ownersOf } from './speakers'
 import type { MapStore } from './store'
 import {
   afterRun,
@@ -90,7 +91,7 @@ export function buildInput(
       speaker: segment.speaker_label,
       text: segment.text,
     })),
-    participants: [...state.meeting.participants],
+    participants: ownersOf(state.meeting),
     now_ms: nowMs,
   }
 }

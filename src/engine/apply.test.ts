@@ -495,6 +495,73 @@ describe('applyOps', () => {
     })
   })
 
+  describe('the person at this PC', () => {
+    // A call nobody was listed for, with "Your name" filled in in Settings.
+    const call = () => {
+      const store = new MapStore({
+        meeting: { ...TEST_MEETING, participants: [], host: 'Matt' },
+        agenda: ['Launch'],
+        ids: countingSource(),
+      })
+      applyOps(
+        store,
+        [
+          {
+            op: 'add_topic',
+            tmp_key: 'banner',
+            title: 'Banner',
+            parent_id: headerNamed(store, 'Launch').id,
+            off_agenda: false,
+            segment_ids: ['s001'],
+          },
+        ],
+        context()
+      )
+      const topic = Object.values(store.getState().topics).find(
+        row => row.title === 'Banner'
+      )
+      if (!topic) throw new Error('no topic')
+      const give = (speaker: string, text: string) => {
+        applyOps(
+          store,
+          [
+            {
+              op: 'add_card',
+              topic_id: topic.id,
+              kind: 'action',
+              text: 'Send the banner file',
+              owner: 'Matt',
+              due_text: null,
+              segment_ids: ['s002'],
+            },
+          ],
+          context({
+            segments: new Map([
+              ['s002', { t0_ms: 10_000, speaker_label: speaker, text }],
+            ]),
+          })
+        )
+        return allCards(store.getState()).find(card => card.kind === 'action')
+          ?.owner
+      }
+      return give
+    }
+
+    it('can own an action without being on the list', () => {
+      expect(call()('Matt', 'I will send the banner file tonight.')).toBe(
+        'Matt'
+      )
+      expect(call()('System audio', 'Can you send the banner file?')).toBe(
+        'Matt'
+      )
+    })
+
+    it('is not handed what the line gives to someone else', () => {
+      expect(call()('Matt', 'He needs to send the banner file.')).toBeNull()
+      expect(call()('System audio', 'I will send the banner file.')).toBeNull()
+    })
+  })
+
   describe('dedupe by segment coverage', () => {
     it('drops a card whose segments a card of the same kind already covers', () => {
       const { store, pricing } = setUp()

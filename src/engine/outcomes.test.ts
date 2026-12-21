@@ -233,6 +233,52 @@ describe('outcomesOf', () => {
       expect(found.actions[0]?.owner).toBe('Kabs')
     })
 
+    it('takes the speaker, when the meeting says who that is', () => {
+      // The microphone on a call, named by "Your name" in Settings.
+      const spoken = [
+        ...TURNS,
+        turn(5, 'Matt', 'I will call Ross about the hoodie samples.'),
+      ]
+      const found = outcomesOf({ points: [call('Matt')] }, spoken, [])
+      expect(found.actions[0]?.owner).toBe('Matt')
+    })
+
+    it('gives the person at this PC only what the line gives them', () => {
+      const read = (text: string) =>
+        outcomesOf(
+          { points: [call('matt')] },
+          [...TURNS, turn(5, 'Matt', text)],
+          [],
+          'Matt'
+        ).actions[0]?.owner
+      expect(read('I will call Ross about the hoodie samples.')).toBe('Matt')
+      // They say it; it is somebody else's to do.
+      expect(read('He has to call Ross about the hoodie samples.')).toBeNull()
+    })
+
+    it('does not leave their name in a task that is not theirs', () => {
+      const found = outcomesOf(
+        {
+          points: [
+            point(
+              'L6',
+              'action',
+              'has to call Ross about the hoodie samples',
+              'Matt will call Ross about the hoodie samples.',
+              { owner: 'Matt' }
+            ),
+          ],
+        },
+        [...TURNS, turn(5, 'Matt', 'He has to call Ross about the samples.')],
+        [],
+        'Matt'
+      )
+      expect(found.actions[0]).toMatchObject({
+        owner: null,
+        text: 'Call Ross about the hoodie samples.',
+      })
+    })
+
     it('never a microphone, and never a name nobody said', () => {
       for (const owner of ['Room', 'System audio', 'Priya', 'Kabs (now)']) {
         const found = outcomesOf({ points: [call(owner)] }, turns, [])

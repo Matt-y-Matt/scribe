@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { confirmCards } from '@/engine/actions'
-import { meetingTurns, speakerNames } from '@/engine/speakers'
+import { listedOf, meetingTurns, speakerNames } from '@/engine/speakers'
 import type { MapStore } from '@/engine/store'
 import { draftsOf, listedCards, wrapUpOf } from '@/engine/summary'
 import { reasonOf, useBackend } from '@/lib/backend'
@@ -59,7 +59,7 @@ export function EndScreen({
   // What was said, as the written summary reads it.
   const transcript = meetingTurns(
     segments,
-    speakerNames(state.meeting.participants, loopback)
+    speakerNames(state.meeting.participants, loopback, state.meeting.host)
   )
 
   const meeting = useQuery({
@@ -141,7 +141,8 @@ export function EndScreen({
   const meta = {
     title: state.meeting.title,
     date: started ? dayOf.format(started) : undefined,
-    participants: state.meeting.participants,
+    participants: listedOf(state.meeting),
+    host: state.meeting.host,
   }
 
   return (

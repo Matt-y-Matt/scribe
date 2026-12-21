@@ -408,7 +408,10 @@ export async function writeMeetingSummary(
   const steps = stretches.length + 1
   const said: Said = {
     participants: options.participants,
-    words: new Set(turns.flatMap(turn => wordsOf(turn.text))),
+    // A speaker the meeting's facts name is a person an action can go to.
+    words: new Set(
+      turns.flatMap(turn => [...wordsOf(turn.text), ...wordsOf(turn.speaker)])
+    ),
   }
 
   const all: StretchNotes[] = []

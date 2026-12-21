@@ -8,6 +8,7 @@ import {
   type OllamaTransport,
 } from './providers/ollama'
 import type { MapStore } from './store'
+import { givenToHost, listedOf } from './speakers'
 import { toTurns, wordsOf, type Turn } from './turns'
 import {
   ownerOf,
@@ -232,6 +233,8 @@ function share(text: string, words: ReadonlySet<string>): number {
 
 export interface ReadOptions {
   participants: readonly string[]
+  /** The person at this PC, where the meeting says who that is. */
+  host?: string
   /** What the map already holds as decisions and actions, for this stretch. */
   noted?: readonly Pick<Card, 'kind' | 'text' | 'owner' | 'due_text'>[]
   /** The last few turns before the stretch: what "it" and "that" refer to. */
@@ -281,7 +284,8 @@ export function outcomesMessage(
 export function outcomesOf(
   reply: unknown,
   turns: readonly Turn[],
-  participants: readonly string[]
+  participants: readonly string[],
+  host?: string
 ): Outcomes {
   const parsed = replySchema.safeParse(reply)
   if (!parsed.success) return { decisions: [], actions: [] }
@@ -377,8 +381,13 @@ export function outcomesOf(
       if (about.size >= MIN_TELLING && !again) decisions.push({ turn, text })
       continue
     }
-    const owner = heardAsName(row.owner) ? null : ownerOf(row.owner, said)
-    const task = asTask(text, owner)
+    const named = heardAsName(row.owner) ? null : ownerOf(row.owner, said)
+    // The person at this PC owns only what the line itself gives them.
+    const isHost =
+      host !== undefined && named?.toLowerCase() === host.toLowerCase()
+    const owner = !isHost ? named : givenToHost([turn], host) ? host : null
+    // "Matt will check it" loses its lead even when Matt is not given it.
+    const task = asTask(text, isHost ? host : owner)
     const what = new Set(telling(task))
     // "I can ring the printer", "you ring them then": one task, said twice.
     const again = actions.some(
@@ -440,7 +449,7 @@ export async function readOutcomes(
   const json = looseJson(body.message?.content ?? '')
   if (json === undefined) throw new Error('the model returned no JSON')
   options.onReply?.(json)
-  return outcomesOf(json, turns, options.participants)
+  return outcomesOf(json, turns, options.participants, options.host)
 }
 
 export interface AppliedOutcomes {
@@ -703,7 +712,8 @@ export async function readMeeting(
     for (let model = at; model < models.length; model++) {
       try {
         const found = await readOutcomes(transport, stretch, {
-          participants: state.meeting.participants,
+          participants: listedOf(state.meeting),
+          host: state.meeting.host,
           noted,
           before: stretches[index - 1]?.slice(-3),
           model: models[model],

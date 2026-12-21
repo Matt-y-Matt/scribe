@@ -8,6 +8,7 @@ import { useApp } from '@/lib/app-state'
 import { useBackend } from '@/lib/backend'
 import { dueNote, lateText } from '@/lib/due'
 import { useImportProgress, useSummaryProgress, WRITTEN } from '@/lib/jobs'
+import { usePrefs } from '@/lib/prefs'
 import {
   fileNameOf,
   metaOf,
@@ -116,6 +117,7 @@ type Saved = { path: string } | { failed: true } | null
 function WrittenSummary({ meeting }: { meeting: MeetingInfo }) {
   const backend = useBackend()
   const progress = useSummaryProgress(meeting.id)
+  const myName = usePrefs(prefs => prefs.myName)
   const [failed, setFailed] = useState(false)
   const [file, setFile] = useState<Saved>(null)
   const saved = useQuery({
@@ -123,7 +125,7 @@ function WrittenSummary({ meeting }: { meeting: MeetingInfo }) {
     queryFn: () => backend.getSummary(meeting.id),
     staleTime: 0,
   })
-  const meta = metaOf(meeting)
+  const meta = metaOf(meeting, myName)
   const markdown = saved.data?.markdown ?? null
   const written = saved.data?.layout === WRITTEN && markdown !== null
 

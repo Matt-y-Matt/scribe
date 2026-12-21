@@ -30,6 +30,8 @@ const fixtureMetaSchema = z.object({
   /** 0–8 headers (PRD F1.1). */
   agenda: z.array(z.string().min(1)).max(8),
   participants: z.array(z.string().min(1)),
+  /** The person at the PC that recorded it, when the meeting was a call. */
+  host: z.string().min(1).optional(),
 })
 
 export type FixtureMeta = z.infer<typeof fixtureMetaSchema>

@@ -42,6 +42,7 @@ function Audio() {
   const microphone = usePrefs(prefs => prefs.microphone)
   const loopback = usePrefs(prefs => prefs.loopback)
   const secondReading = usePrefs(prefs => prefs.secondReading)
+  const myName = usePrefs(prefs => prefs.myName)
   const change = usePrefs(prefs => prefs.change)
   const devices = useQuery({
     queryKey: ['devices'],
@@ -108,6 +109,25 @@ function Audio() {
             Use headphones if you can: from speakers, some of the call can reach
             the microphone and show up a second time as “Room”.
           </span>
+        </span>
+      </label>
+
+      <label className="flex flex-col gap-1">
+        <span className="text-secondary font-semibold">Your name</span>
+        <input
+          type="text"
+          value={myName}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={40}
+          onChange={event => change({ myName: event.target.value })}
+          className="h-7 rounded-md border bg-surface px-2 text-body outline-none focus:border-accent"
+        />
+        <span className="text-meta text-text-muted">
+          On a call, what the microphone hears is taken to be you, so a task you
+          take on gets your name even when the meeting lists nobody. Write it
+          the way you are called in your meetings. In a room it changes nothing:
+          more than one person is behind that microphone.
         </span>
       </label>
 

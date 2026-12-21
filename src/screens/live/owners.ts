@@ -1,12 +1,13 @@
 import type { MapState } from '@/engine/model'
 import { matchOwner } from '@/engine/owner'
+import { ownersOf } from '@/engine/speakers'
 
 // Who an action can be given to, and the shorthand for saying so while
 // typing a card.
 
 /** The names an owner is most likely to be: the room, then who already owes. */
 export function knownOwners(state: MapState): string[] {
-  const names = new Set(state.meeting.participants)
+  const names = new Set(ownersOf(state.meeting))
   for (const card of Object.values(state.cards)) {
     if (card.owner) names.add(card.owner)
   }

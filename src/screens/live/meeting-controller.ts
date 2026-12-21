@@ -4,7 +4,7 @@ import { readMeeting } from '@/engine/outcomes'
 import { RowAdapter } from '@/engine/persist'
 import cardsPrompt from '@/engine/prompts/structurer-cards.md?raw'
 import { createOllamaProvider } from '@/engine/providers/ollama'
-import { named, speakerNames } from '@/engine/speakers'
+import { hostOf, named, speakerNames } from '@/engine/speakers'
 import { MapStore } from '@/engine/store'
 import { Structurer } from '@/engine/structurer'
 import type { SegmentFinal } from '@/ipc'
@@ -71,21 +71,21 @@ export async function openMeeting(
     backend.listJobs(meetingId).catch(() => []),
   ])
 
+  const fresh = meeting.started_at_ms === null
+  const loopback = fresh ? prefs.loopback : meeting.loopback
+  // On a call, the microphone is the person Settings names ("Your name").
+  const about = {
+    id: meeting.id,
+    title: meeting.title,
+    mode: meeting.mode,
+    participants: meeting.participants,
+    host: hostOf(meeting.participants, loopback, prefs.myName),
+  }
   const store = new MapStore({
-    meeting: {
-      id: meeting.id,
-      title: meeting.title,
-      mode: meeting.mode,
-      participants: meeting.participants,
-    },
+    meeting: about,
     agenda: meeting.agenda,
     adapter: new RowAdapter({
-      meeting: {
-        id: meeting.id,
-        title: meeting.title,
-        mode: meeting.mode,
-        participants: meeting.participants,
-      },
+      meeting: about,
       rows,
       backend: { save: patch => backend.mapSave(patch) },
       // The map on screen is still right; say so in the log, without text.
@@ -94,7 +94,6 @@ export async function openMeeting(
   })
 
   const here = recording.meeting_id === meetingId
-  const fresh = meeting.started_at_ms === null
   const modelMissing = !models.some(
     model => model.id === prefs.modelId && model.installed
   )
@@ -105,7 +104,7 @@ export async function openMeeting(
     notStarted: fresh && !here && !autostart,
     elapsedMs: here ? recording.elapsed_ms : meeting.duration_ms,
     modelMissing: (here || fresh) && modelMissing,
-    loopback: fresh ? prefs.loopback : meeting.loopback,
+    loopback,
     segments,
     peaks,
     highlights,
@@ -150,7 +149,11 @@ export async function openMeeting(
   const withName = (segment: SegmentFinal) =>
     named(
       segment,
-      speakerNames(meeting.participants, session.getState().loopback)
+      speakerNames(
+        meeting.participants,
+        session.getState().loopback,
+        prefs.myName
+      )
     )
 
   const mine = (id: string | null) => id === meetingId

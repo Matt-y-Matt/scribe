@@ -262,7 +262,7 @@ describe('writeMeetingSummary', () => {
     const { requests, transport } = model([
       notes({
         actions: [
-          { owner: 'lee', text: 'Send the file', due: null },
+          { owner: 'kabs', text: 'Send the file', due: null },
           // Not said in the meeting, and not a person.
           { owner: 'Ross', text: 'Call the shop', due: null },
           { owner: 'the team', text: 'Pick a colour', due: null },
@@ -273,7 +273,6 @@ describe('writeMeetingSummary', () => {
     const summary = await writeMeetingSummary(transport, TURNS, {
       ...OPTIONS,
       participants: [],
-      // "Lee" is said in the transcript only as a speaker here: add it.
     })
     expect(requests[0]?.format).toMatchObject({
       properties: {
@@ -287,18 +286,23 @@ describe('writeMeetingSummary', () => {
       null,
       null,
     ])
-    const said = [...TURNS, turn(4, 'Dana', 'Lee will send the file.')]
+    const said = [...TURNS, turn(4, 'Dana', 'Kabs will send the file.')]
     const again = await writeMeetingSummary(
       model([
         notes({
-          actions: [{ owner: 'lee', text: 'Send the file', due: null }],
+          actions: [
+            { owner: 'kabs', text: 'Send the file', due: null },
+            // Never named in the talk, but the meeting says who is speaking
+            // (the microphone on a call, by "Your name" in Settings).
+            { owner: 'lee', text: 'Check the logo', due: null },
+          ],
         }),
         written,
       ]).transport,
       said,
       { ...OPTIONS, participants: [] }
     )
-    expect(again.actions[0]?.owner).toBe('Lee')
+    expect(again.actions.map(action => action.owner)).toEqual(['Kabs', 'Lee'])
   })
 
   it('fails when there is nothing to read or the model writes something else', async () => {

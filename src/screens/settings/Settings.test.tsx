@@ -57,6 +57,14 @@ describe('Settings, Audio', () => {
     expect(usePrefs.getState().loopback).toBe(true)
   })
 
+  it('keeps the name the host gives, for the microphone on a call', async () => {
+    show('audio')
+    const field = await screen.findByRole('textbox', { name: /Your name/ })
+    expect(field).toHaveValue('')
+    fireEvent.change(field, { target: { value: 'Matt' } })
+    expect(usePrefs.getState().myName).toBe('Matt')
+  })
+
   it('leaves the second reading off until it is asked for', async () => {
     show('audio')
     const box = await screen.findByRole('checkbox', {
