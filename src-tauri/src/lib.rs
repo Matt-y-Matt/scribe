@@ -8,6 +8,7 @@ pub mod ipc;
 pub mod mcp;
 pub mod research;
 pub mod session;
+pub mod speakers;
 mod state;
 pub mod store;
 pub mod stt;

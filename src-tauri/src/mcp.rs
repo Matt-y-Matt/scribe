@@ -17,6 +17,7 @@ use chrono::{Local, TimeZone};
 use serde_json::{json, Value};
 
 use crate::ipc::SegmentFinal;
+use crate::speakers::{speaker_names, SpeakerNames};
 use crate::store::{CardKind, CardRow, MeetingInfo, Store};
 
 /// The setting that lets an assistant in: `true` or absent.
@@ -58,8 +59,10 @@ pub async fn access(store: &Store) -> bool {
 
 /// Answers one message from the assistant. `None` for what needs no answer
 /// (a notification, or a reply to something this server never asked).
-/// `store` is `None` while Scribe has never been run on this PC.
-pub async fn handle(store: Option<&Store>, message: &Value) -> Option<Value> {
+/// `store` is `None` while Scribe has never been run on this PC. `me` is
+/// "Your name" from the app's Settings, empty when none was given: on a call
+/// the microphone's lines are that person's (`crate::speakers`).
+pub async fn handle(store: Option<&Store>, me: &str, message: &Value) -> Option<Value> {
     let method = message.get("method").and_then(Value::as_str)?;
     let id = message.get("id").filter(|id| !id.is_null())?.clone();
     let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -67,7 +70,7 @@ pub async fn handle(store: Option<&Store>, message: &Value) -> Option<Value> {
         "initialize" => Ok(initialize(&params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
-        "tools/call" => call(store, &params).await,
+        "tools/call" => call(store, me, &params).await,
         other => Err((-32601, format!("Method not found: {other}"))),
     };
     Some(match result {
@@ -155,9 +158,10 @@ fn tools() -> Value {
             "get_transcript",
             "Read a transcript",
             "What was said in a meeting, with the time of each paragraph (minutes:seconds from \
-             the start) and who was heard: \"Room\" is the microphone, \"System audio\" the \
-             other side of an online call. A long meeting comes in parts: the reply says where \
-             to go on from.",
+             the start) and who was heard. A speaker has a name where the meeting's details \
+             settle who it is (the reply then says who; voices are not recognised). Otherwise \
+             \"Room\" is the microphone and \"System audio\" the other side of an online \
+             call. A long meeting comes in parts: the reply says where to go on from.",
             true,
             json!({
                 "type": "object",
@@ -272,7 +276,7 @@ const TOOL_NAMES: &[&str] = &[
     "complete_task",
 ];
 
-async fn call(store: Option<&Store>, params: &Value) -> Rpc {
+async fn call(store: Option<&Store>, me: &str, params: &Value) -> Rpc {
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -284,7 +288,7 @@ async fn call(store: Option<&Store>, params: &Value) -> Rpc {
         None => Err(NO_DATABASE.to_string()),
         Some(store) => {
             if access(store).await {
-                run(store, name, args).await
+                run(store, me, name, args).await
             } else {
                 Err(NO_ACCESS.to_string())
             }
@@ -322,12 +326,12 @@ async fn meeting_of(store: &Store, args: &Value) -> Result<MeetingInfo, String> 
     })
 }
 
-async fn run(store: &Store, name: &str, args: &Value) -> Tool {
+async fn run(store: &Store, me: &str, name: &str, args: &Value) -> Tool {
     match name {
         "list_meetings" => list_meetings(store, args).await,
         "get_meeting" => get_meeting(store, args).await,
-        "get_transcript" => get_transcript(store, args).await,
-        "search_transcripts" => search_transcripts(store, args).await,
+        "get_transcript" => get_transcript(store, me, args).await,
+        "search_transcripts" => search_transcripts(store, me, args).await,
         "list_tasks" => list_tasks(store, args).await,
         "add_task" => add_task(store, args).await,
         _ => complete_task(store, args).await,
@@ -370,13 +374,28 @@ fn length(duration_ms: u32) -> String {
     }
 }
 
-/// Who a line was heard from, as the app's transcript names it.
-fn speaker(segment: &SegmentFinal) -> &str {
+/// Who a line was heard from: a name where the meeting settles it, else as
+/// the app's transcript labels it.
+fn speaker<'a>(segment: &'a SegmentFinal, names: &'a SpeakerNames) -> &'a str {
     match segment.source.as_str() {
-        "laptop" => "Room",
-        "system" => "System audio",
+        "laptop" => names.laptop.as_deref().unwrap_or("Room"),
+        "system" => names.system.as_deref().unwrap_or("System audio"),
         _ => &segment.speaker_label,
     }
+}
+
+/// One line on who the names in a transcript are, so the assistant knows
+/// which lines are its user's. `None` when nobody is named.
+fn who_is_who(names: &SpeakerNames, call: bool) -> Option<String> {
+    let laptop = names.laptop.as_deref()?;
+    Some(match (call, names.system.as_deref()) {
+        (true, Some(system)) => format!(
+            "{laptop} is the person at this PC (its microphone); {system} is the other side \
+             of the call."
+        ),
+        (true, None) => format!("{laptop} is the person at this PC (its microphone)."),
+        (false, _) => format!("{laptop} is who this PC's microphone heard."),
+    })
 }
 
 fn state_of(meeting: &MeetingInfo) -> &'static str {
@@ -537,7 +556,7 @@ fn minute_arg(args: &Value, name: &str) -> Option<u32> {
     Some((minutes.clamp(0.0, 100_000.0) * 60_000.0) as u32)
 }
 
-async fn get_transcript(store: &Store, args: &Value) -> Tool {
+async fn get_transcript(store: &Store, me: &str, args: &Value) -> Tool {
     let meeting = meeting_of(store, args).await?;
     let from_ms = minute_arg(args, "from_minute").unwrap_or(0);
     let to_ms = minute_arg(args, "to_minute").unwrap_or(u32::MAX);
@@ -552,6 +571,11 @@ async fn get_transcript(store: &Store, args: &Value) -> Tool {
         day(meeting.started_at_ms.unwrap_or(meeting.created_at_ms)),
         length(meeting.duration_ms),
     );
+    let names = speaker_names(&meeting.participants, meeting.loopback, me);
+    if let Some(line) = who_is_who(&names, meeting.loopback) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     // The paragraph being written: who is speaking and where they stopped.
     let mut open: Option<(String, u32)> = None;
     let mut written = 0;
@@ -559,7 +583,7 @@ async fn get_transcript(store: &Store, args: &Value) -> Tool {
         .iter()
         .filter(|segment| segment.t1_ms > from_ms && segment.t0_ms < to_ms)
     {
-        let who = speaker(segment);
+        let who = speaker(segment, &names);
         let goes_on = matches!(&open, Some((last, end))
             if last == who && segment.t0_ms.saturating_sub(*end) < SAME_BREATH_MS);
         if goes_on {
@@ -591,7 +615,7 @@ async fn get_transcript(store: &Store, args: &Value) -> Tool {
     Ok(out)
 }
 
-async fn search_transcripts(store: &Store, args: &Value) -> Tool {
+async fn search_transcripts(store: &Store, me: &str, args: &Value) -> Tool {
     let query = required(args, "query")?;
     let only = text_arg(args, "meeting_id");
     let limit = args
@@ -617,7 +641,11 @@ async fn search_transcripts(store: &Store, args: &Value) -> Tool {
         .collect();
     let mut out = format!("{} lines, best matches first.\n", hits.len());
     for hit in &hits {
-        let from = match meetings.get(&hit.meeting_id) {
+        let meeting = meetings.get(&hit.meeting_id);
+        let names = meeting
+            .map(|meeting| speaker_names(&meeting.participants, meeting.loopback, me))
+            .unwrap_or_default();
+        let from = match meeting {
             Some(meeting) => format!(
                 "\"{}\", {}",
                 meeting.title,
@@ -629,7 +657,7 @@ async fn search_transcripts(store: &Store, args: &Value) -> Tool {
             "\n{from} (id {})\n[{}] {}: {}\n",
             hit.meeting_id,
             clock(hit.t0_ms),
-            speaker(hit),
+            speaker(hit, &names),
             hit.text.trim()
         ));
     }
@@ -755,8 +783,14 @@ mod tests {
     }
 
     async fn ask(store: &Store, tool: &str, arguments: Value) -> (String, bool) {
+        ask_as(store, "", tool, arguments).await
+    }
+
+    /// The same with "Your name" set in the app's Settings.
+    async fn ask_as(store: &Store, me: &str, tool: &str, arguments: Value) -> (String, bool) {
         let reply = handle(
             Some(store),
+            me,
             &json!({
                 "jsonrpc": "2.0",
                 "id": 7,
@@ -783,6 +817,7 @@ mod tests {
         let store = Store::in_memory().await.unwrap();
         let hello = handle(
             Some(&store),
+            "",
             &json!({
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -797,6 +832,7 @@ mod tests {
 
         let newer = handle(
             Some(&store),
+            "",
             &json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize",
                      "params": { "protocolVersion": "2031-01-01" } }),
         )
@@ -806,6 +842,7 @@ mod tests {
 
         let listed = handle(
             Some(&store),
+            "",
             &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
         )
         .await
@@ -824,6 +861,7 @@ mod tests {
         let store = Store::in_memory().await.unwrap();
         let quiet = handle(
             Some(&store),
+            "",
             &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
         )
         .await;
@@ -831,6 +869,7 @@ mod tests {
 
         let unknown = handle(
             Some(&store),
+            "",
             &json!({ "jsonrpc": "2.0", "id": "a", "method": "resources/list" }),
         )
         .await
@@ -839,6 +878,7 @@ mod tests {
 
         let no_tool = handle(
             Some(&store),
+            "",
             &json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
                      "params": { "name": "delete_everything" } }),
         )
@@ -867,6 +907,7 @@ mod tests {
         let (text, failed) = {
             let reply = handle(
                 None,
+                "",
                 &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                          "params": { "name": "list_meetings" } }),
             )
@@ -1002,6 +1043,139 @@ mod tests {
         let (text, failed) = ask(&store, "search_transcripts", json!({})).await;
         assert!(failed);
         assert!(text.contains("`query` is required"));
+    }
+
+    /// A call (system audio recorded) with these people listed.
+    async fn add_call(store: &Store, id: &str, participants: &[&str]) {
+        store
+            .create_meeting(
+                id,
+                &NewMeeting {
+                    title: "Supplier call".into(),
+                    agenda: vec![],
+                    mode: MeetingMode::Group,
+                    participants: participants.iter().map(|name| name.to_string()).collect(),
+                },
+            )
+            .await
+            .unwrap();
+        store.mark_started(id, true).await.unwrap();
+        for (index, (source, label, text)) in [
+            ("laptop", "Room", "I will send the figures tonight."),
+            ("system", "System audio", "Thank you, Friday is fine."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let t0_ms = index as u32 * 4_000;
+            store
+                .insert_segment(&SegmentFinal {
+                    id: format!("{id}_{index}"),
+                    meeting_id: id.into(),
+                    t0_ms,
+                    t1_ms: t0_ms + 1_800,
+                    speaker_label: label.into(),
+                    source: source.into(),
+                    text: text.into(),
+                    confidence: 1.0,
+                })
+                .await
+                .unwrap();
+        }
+        store.mark_ended(id, 8_000).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn on_a_call_the_microphone_is_the_person_settings_names() {
+        let store = store_with_meeting().await;
+        let_in(&store).await;
+        add_call(&store, "m_call", &["Zach"]).await;
+        add_call(&store, "m_many", &["Zach", "Ant"]).await;
+        add_call(&store, "m_nobody", &[]).await;
+        let read = json!({ "meeting_id": "m_call" });
+
+        let (text, failed) = ask_as(&store, "Matt", "get_transcript", read.clone()).await;
+        assert!(!failed);
+        assert!(text.contains(
+            "Matt is the person at this PC (its microphone); Zach is the other side of the call."
+        ));
+        assert!(text.contains("[0:00] Matt: I will send the figures tonight."));
+        assert!(text.contains("[0:04] Zach: Thank you, Friday is fine."));
+        assert!(!text.contains("Room"));
+
+        // More than one person on the other side: only this PC has a name.
+        let (text, _) = ask_as(
+            &store,
+            "Matt",
+            "get_transcript",
+            json!({ "meeting_id": "m_many" }),
+        )
+        .await;
+        assert!(text.contains("Matt is the person at this PC (its microphone).\n"));
+        assert!(text.contains("[0:00] Matt: I will send"));
+        assert!(text.contains("[0:04] System audio: Thank you"));
+
+        // Nobody listed and no name given: as the app's transcript has it.
+        let (text, _) = ask(
+            &store,
+            "get_transcript",
+            json!({ "meeting_id": "m_nobody" }),
+        )
+        .await;
+        assert!(!text.contains("this PC"));
+        assert!(text.contains("[0:00] Room: I will send"));
+        assert!(text.contains("[0:04] System audio: Thank you"));
+        let (text, _) = ask_as(
+            &store,
+            "Matt",
+            "get_transcript",
+            json!({ "meeting_id": "m_nobody" }),
+        )
+        .await;
+        assert!(text.contains("[0:00] Matt: I will send"));
+
+        // A room with two people in it stays a room, whatever Settings holds.
+        let (text, _) = ask_as(
+            &store,
+            "Matt",
+            "get_transcript",
+            json!({ "meeting_id": "m_1" }),
+        )
+        .await;
+        assert!(!text.contains("this PC"));
+        assert!(text.contains("[0:00] Room: Let us agree"));
+    }
+
+    #[tokio::test]
+    async fn search_names_the_speaker_meeting_by_meeting() {
+        let store = store_with_meeting().await;
+        let_in(&store).await;
+        add_call(&store, "m_call", &["Zach"]).await;
+
+        let (text, _) = ask_as(
+            &store,
+            "Matt",
+            "search_transcripts",
+            json!({ "query": "figures" }),
+        )
+        .await;
+        assert!(text.contains("[0:00] Matt: I will send the figures tonight."));
+        let (text, _) = ask_as(
+            &store,
+            "Matt",
+            "search_transcripts",
+            json!({ "query": "Friday" }),
+        )
+        .await;
+        assert!(text.contains("[0:04] Zach: Thank you, Friday is fine."));
+        let (text, _) = ask_as(
+            &store,
+            "Matt",
+            "search_transcripts",
+            json!({ "query": "thirty" }),
+        )
+        .await;
+        assert!(text.contains("[0:04] System audio: Forty is too many, thirty is fair."));
     }
 
     #[tokio::test]

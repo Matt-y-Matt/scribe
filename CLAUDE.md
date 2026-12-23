@@ -33,7 +33,7 @@ Scribe is a Windows desktop meeting secretary: it records the room, transcribes 
 - `powershell -File scripts/soak.ps1 [-Minutes 60] [-KillAtMinute 45] [-Loopback] [-Devices]` — a long meeting through the real session without the window, with memory readings; with a kill, recovery too
 - `cargo run --manifest-path src-tauri/Cargo.toml --example capture_probe` — microphone and loopback levels and utterances, nothing else; `--example fetch_model -- --data <folder>` downloads a speech model outside the app
 - `SCRIBE_TEST_AUDIO=<wav>` (debug builds only) makes `pnpm tauri dev` play that file as the microphone, in a loop
-- `cargo build --manifest-path src-tauri/Cargo.toml --bin scribe-mcp` — the MCP server an AI assistant starts (`target/debug/scribe-mcp.exe`); `SCRIBE_DATA_DIR=<folder>` points it at a copy of the data folder instead of the real one
+- `cargo build --manifest-path src-tauri/Cargo.toml --bin scribe-mcp` — the MCP server an AI assistant starts (`target/debug/scribe-mcp.exe`); `SCRIBE_DATA_DIR=<folder>` points it at a copy of the data folder instead of the real one (and it then looks for `settings.json`, where "Your name" is, in that folder too)
 
 ## Layout
 - `src/` React app · `src/engine/` map engine, structurer, scribe intents (pure TS, no DOM, unit-tested)
